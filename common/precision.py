@@ -1,16 +1,18 @@
-"""Core ML compute precision policy keeping RMSNorm ops in FP32 inside FP16 models.
+"""Core ML compute precision policy keeping RMSNorm, RoPE angles, and reductions in FP32.
 
-Carries forward Fix #1 from ARCHITECTURE_INSIGHTS.md:
-Vision/audio/text activations squared inside RMSNorm can overflow FP16's 65,504 ceiling.
-Keeping `pow`, `reduce_mean`, `rsqrt`, `sqrt`, and norm-epsilon `add` ops in FP32 while
-running the rest of the graph in FP16 preserves >0.9994 cosine parity vs. F32 baselines.
+Carries forward Fix #1 from ARCHITECTURE_INSIGHTS.md and extends it for 4K-8K context:
+1. RMSNorm ops (`pow`, `reduce_mean`, `rsqrt`, `sqrt`, eps `add`) stay in FP32 to avoid
+   FP16 overflow on large activations.
+2. RoPE angle computation (`pos -> float -> mul(inv_freq) -> concat -> cos/sin`) stays
+   in FP32 because FP16 only has 10 mantissa bits and loses angular precision at pos 4K-8K.
+3. `reduce_sum` stays in FP32 so masked mean pooling over 4K-8K tokens does not drift.
 """
 
 from __future__ import annotations
 
 import coremltools as ct
 
-FP32_NORM_OP_TYPES = frozenset({"pow", "reduce_mean", "rsqrt", "sqrt"})
+FP32_ALWAYS_OP_TYPES = frozenset({"pow", "reduce_mean", "reduce_sum", "rsqrt", "sqrt", "cos", "sin", "cumsum"})
 
 
 def _is_norm_eps_add(op) -> bool:
@@ -26,14 +28,36 @@ def _is_norm_eps_add(op) -> bool:
     return False
 
 
+def _feeds_trig(op, max_depth: int = 3) -> bool:
+    """Return True if `op` feeds directly into a `cos`/`sin` RoPE calculation within `max_depth` hops."""
+    if op.op_type not in {"concat", "mul", "cast", "expand_dims", "reshape"}:
+        return False
+    frontier = [op]
+    for _ in range(max_depth):
+        next_frontier = []
+        for cur in frontier:
+            for out in cur.outputs:
+                for child in out.child_ops:
+                    if child.op_type in {"cos", "sin"}:
+                        return True
+                    if child.op_type in {"concat", "mul", "cast", "expand_dims", "reshape"}:
+                        next_frontier.append(child)
+        frontier = next_frontier
+        if not frontier:
+            break
+    return False
+
+
 def fp16_with_fp32_rmsnorm() -> ct.transform.FP16ComputePrecision:
-    """Return a Core ML FP16 compute precision policy that keeps RMSNorm ops in FP32."""
+    """Return a Core ML FP16 compute precision policy keeping RMSNorm, RoPE, and sums in FP32."""
 
     def op_selector(op) -> bool:
         # Returning True casts the op to FP16; returning False keeps it in FP32.
-        if op.op_type in FP32_NORM_OP_TYPES:
+        if op.op_type in FP32_ALWAYS_OP_TYPES:
             return False
         if _is_norm_eps_add(op):
+            return False
+        if _feeds_trig(op):
             return False
         return True
 
