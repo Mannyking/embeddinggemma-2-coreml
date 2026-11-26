@@ -201,15 +201,15 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "coremltools", specifier = ">=9.0" },
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "protobuf" },
-    { name = "scipy" },
-    { name = "sentencepiece" },
-    { name = "soundfile" },
-    { name = "torch" },
-    { name = "transformers" },
+    { name = "coremltools", specifier = "==9.0" },
+    { name = "numpy", specifier = "==2.5.5" },
+    { name = "pillow", specifier = "==13.0.0" },
+    { name = "protobuf", specifier = "==7.36.2" },
+    { name = "scipy", specifier = "==1.18.1" },
+    { name = "sentencepiece", specifier = "==0.2.3" },
+    { name = "soundfile", specifier = "==0.14.0" },
+    { name = "torch", specifier = "==2.15.0" },
+    { name = "transformers", specifier = "==5.24.0" },
 ]
 
 [[package]]
