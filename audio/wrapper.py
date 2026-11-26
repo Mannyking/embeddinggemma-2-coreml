@@ -84,9 +84,10 @@ class AudioWrapper(nn.Module):
         self.num_blocks = self.output_length // self.chunk_size
 
         # Explicit all-zero biases for subsampler LayerNorms (Core ML parity fix).
-        c0, c1 = int(acfg.subsampling_conv_channels[0]), int(acfg.subsampling_conv_channels[1])
-        self.register_buffer("subsampler_norm0_bias", torch.zeros(c0, dtype=torch.float32), persistent=False)
-        self.register_buffer("subsampler_norm1_bias", torch.zeros(c1, dtype=torch.float32), persistent=False)
+        self.subsampler_c0 = int(acfg.subsampling_conv_channels[0])
+        self.subsampler_c1 = int(acfg.subsampling_conv_channels[1])
+        self.register_buffer("subsampler_norm0_bias", torch.zeros(self.subsampler_c0, dtype=torch.float32), persistent=False)
+        self.register_buffer("subsampler_norm1_bias", torch.zeros(self.subsampler_c1, dtype=torch.float32), persistent=False)
 
         # Precompute constant sinusoidal relative positional encoding: (1, 13, hidden_size).
         rel_pos = self._build_rel_pos_embed()
@@ -132,7 +133,7 @@ class AudioWrapper(nn.Module):
         x = sub.layer0.conv(x)
         x = F.layer_norm(
             x.permute(0, 2, 3, 1),
-            (x.shape[1],),
+            (self.subsampler_c0,),
             weight=sub.layer0.norm.weight,
             bias=self.subsampler_norm0_bias.to(dtype),
             eps=self.rms_norm_eps,
@@ -145,7 +146,7 @@ class AudioWrapper(nn.Module):
         x = sub.layer1.conv(x)
         x = F.layer_norm(
             x.permute(0, 2, 3, 1),
-            (x.shape[1],),
+            (self.subsampler_c1,),
             weight=sub.layer1.norm.weight,
             bias=self.subsampler_norm1_bias.to(dtype),
             eps=self.rms_norm_eps,
