@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline · EmbeddingGemma 2 on Core ML</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="chapter.css">
+<script src="walkthrough.js" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <a class="wordmark" href="index.html">EmbeddingGemma 2 <span>/ Core ML</span></a>
+  <nav aria-label="Chapters"><a href="backbone.html">Backbone</a><a href="vision.html">Vision</a><a href="audio.html">Audio</a><a href="pipeline.html" aria-current="page">Pipeline</a></nav>
+</header>
+<main>
+  <section class="intro">
+
+    <h1>One request.<br>One embedding.</h1>
+    <p class="lede">The pipeline prepares each item, runs the models it needs, and assembles their output in request order.</p>
+  </section>
+  <section class="flow-explorer" aria-label="Explore the pipeline">
+    <div class="flow-steps" role="group" aria-label="Pipeline stages">
+      <button type="button" aria-pressed="true" aria-controls="prepare"><strong>Prepare</strong><span>Text + media</span></button>
+      <button type="button" aria-pressed="false" aria-controls="choose"><strong>Choose</strong><span>Model functions</span></button>
+      <button type="button" aria-pressed="false" aria-controls="encode"><strong>Encode</strong><span>Media tokens</span></button>
+      <button type="button" aria-pressed="false" aria-controls="assemble"><strong>Assemble</strong><span>Backbone input</span></button>
+    </div>
+    <div class="flow-panel" id="prepare"><div class="flow-art" aria-hidden="true"><span>text</span><span class="media">image</span><span class="media">audio</span></div><div><h2>Prepare the inputs</h2><p>Tokenize text, prepare image patches, and extract audio features. Video can contribute frames and an audio track.</p><details class="flow-note"><summary>Long audio and video</summary><p>Audio longer than 30 seconds is chunked. Video files are decoded with ffmpeg, with frame sampling controlled by the request.</p></details></div></div>
+    <div class="flow-panel" id="choose" hidden><div class="flow-art" aria-hidden="true"><span>v70</span><span>v140</span><span class="full">v280</span><span>a8</span><span>a16</span><span>a30</span></div><div><h2>Choose functions</h2><p>The pipeline picks model functions that fit the prepared inputs. Images use the requested token budget; audio and backbone tiers are chosen to fit the request.</p><details class="flow-note"><summary>Keeping models warm</summary><p>A bounded cache reuses loaded functions. Low-memory mode keeps one function loaded at a time.</p></details></div></div>
+    <div class="flow-panel" id="encode" hidden><div class="flow-art" aria-hidden="true"><span class="media">image</span><span>→</span><span class="full">512</span><span class="media">audio</span><span>→</span><span class="full">512</span></div><div><h2>Encode media</h2><p>Vision and audio run independently. Their padded output rows are trimmed to valid tokens.</p></div></div>
+    <div class="flow-panel" id="assemble" hidden><div class="flow-art" aria-hidden="true"><span>text</span><span class="media">image</span><span>text</span><span class="media">audio</span><span>→</span><span class="full">768</span></div><div><h2>Bring the sequence together</h2><p>The pipeline collects media vectors in request order and sends them with token IDs and the attention mask to the backbone.</p></div></div>
+  </section>
+  <section class="chapter"><h2>Run it</h2><p>Use the Python pipeline with text and media inputs, or run the verifier against the PyTorch reference.</p><pre><code><span class="c"># 1. Run an embedding request</span>
+uv run python -m pipeline --text "A description"
+
+<span class="c"># 2. Verify end-to-end Core ML parity against PyTorch</span>
+uv run python -m pipeline.verify_pipeline</code></pre><p>A Swift equivalent for pipeline preprocessing and model calls is planned. If you can’t find it in my repositories or profiles, feel free to ask me about it. I may have already built it and just haven’t found the time to publish it.</p></section>
+  <section class="model-footprint">
+    <h2>Three-model footprint</h2>
+    <p>How the three Core ML models compare in the measured configuration.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Model</th><th>Parameters</th><th>Compiled size (FP16)</th></tr></thead>
+        <tbody>
+          <tr><td>Shared backbone</td><td><span class="parameter-count" tabindex="0" aria-label="271,002,624 parameters" data-exact="271,002,624 parameters">271M</span></td><td>521 MB</td></tr>
+          <tr><td>Vision encoder</td><td><span class="parameter-count" tabindex="0" aria-label="167,757,824 parameters" data-exact="167,757,824 parameters">168M</span></td><td>329 MB</td></tr>
+          <tr><td>Audio encoder</td><td><span class="parameter-count" tabindex="0" aria-label="305,611,040 parameters" data-exact="305,611,040 parameters">306M</span></td><td>561 MB</td></tr>
+          <tr><td><strong>Total</strong></td><td><strong><span class="parameter-count" tabindex="0" aria-label="744,371,488 parameters" data-exact="744,371,488 parameters">744M</span></strong></td><td><strong>1.41 GB</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <nav class="keep-exploring" aria-label="Explore other chapters">
+    <h2>Keep exploring</h2>
+    <div class="explore-links">
+      <a href="backbone.html"><strong>Shared backbone</strong><span>How tokens become an embedding.</span></a>
+      <a href="vision.html"><strong>Vision encoder</strong><span>How images become visual tokens.</span></a>
+      <a href="audio.html"><strong>Audio encoder</strong><span>How sound becomes audio tokens.</span></a>
+    </div>
+  </nav>
+</main>
+<footer class="site-footer">
+  <p>EmbeddingGemma 2 / Core ML</p>
+  <nav aria-label="Footer">
+    <a href="index.html">Overview</a>
+    <a href="https://github.com/Mannyking/embeddinggemma-2-coreml" target="_blank" rel="noopener">GitHub</a>
+    <a href="https://huggingface.co/google/embeddinggemma-2" target="_blank" rel="noopener">google/embeddinggemma-2</a>
+  </nav>
+</footer>
+</body>
+</html>

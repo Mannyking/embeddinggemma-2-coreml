@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Audio Encoder · EmbeddingGemma 2 on Core ML</title>
+<style>
+  :root {
+    --bg: #0b0e13;
+    --bg-glow: radial-gradient(900px 420px at 18% -6%, rgba(82, 180, 187, 0.14), transparent 65%),
+               radial-gradient(700px 360px at 88% 4%, rgba(224, 154, 82, 0.10), transparent 60%);
+    --surface: #131820;
+    --surface-2: #19202b;
+    --ink: #ecf0f5;
+    --muted: #94a0b2;
+    --line: #252e3a;
+    --line-strong: #344152;
+    --accent: #52b4bb;
+    --accent-wash: rgba(82, 180, 187, 0.13);
+    --second: #e09a52;
+    --second-wash: rgba(224, 154, 82, 0.14);
+    --bad: #f07167;
+    --bad-wash: rgba(240, 113, 103, 0.13);
+    --good: #4cc38a;
+    --good-wash: rgba(76, 195, 138, 0.13);
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f8fa;
+    --bg-glow: radial-gradient(900px 420px at 18% -6%, rgba(11, 107, 114, 0.08), transparent 65%),
+               radial-gradient(700px 360px at 88% 4%, rgba(168, 90, 18, 0.06), transparent 60%);
+    --surface: #ffffff;
+    --surface-2: #f1f4f8;
+    --ink: #12171f;
+    --muted: #586475;
+    --line: #dfe4ec;
+    --line-strong: #c5cedb;
+    --accent: #0b6b72;
+    --accent-wash: rgba(11, 107, 114, 0.10);
+    --second: #a85a12;
+    --second-wash: rgba(168, 90, 18, 0.10);
+    --bad: #b42318;
+    --bad-wash: rgba(180, 35, 24, 0.09);
+    --good: #18794e;
+    --good-wash: rgba(24, 121, 78, 0.10);
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    background-image: var(--bg-glow);
+    background-repeat: no-repeat;
+    color: var(--ink);
+    font: 15px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Sticky top bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 10px max(16px, env(safe-area-inset-left, 0px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    font: 650 12.5px/1 var(--mono);
+    letter-spacing: 0.04em;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .brand i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--good);
+    box-shadow: 0 0 10px var(--good);
+  }
+  .nav { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .nav a, .theme-btn {
+    font: 500 12.5px/1 var(--sans);
+    color: var(--muted);
+    text-decoration: none;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    transition: color 0.15s, background 0.15s, border-color 0.15s;
+  }
+  .nav a:hover, .theme-btn:hover { color: var(--ink); background: var(--surface); border-color: var(--line); }
+  .theme-btn { font-family: var(--mono); font-size: 11.5px; }
+
+  .wrap {
+    max-width: 920px;
+    margin: 0 auto;
+    padding-block: 44px 80px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid;
+    gap: 64px;
+  }
+  h1, h2, h3 { margin: 0; text-wrap: balance; letter-spacing: -0.02em; }
+  h1 { font-size: clamp(28px, 4.5vw, 38px); line-height: 1.12; font-weight: 750; }
+  h2 { font-size: 22px; font-weight: 680; }
+  h3 { font-size: 16px; font-weight: 650; }
+  p { margin: 0; max-width: 68ch; }
+  code, .mono { font-family: var(--mono); font-size: 0.89em; }
+  .muted { color: var(--muted); }
+  .eyebrow {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  section { display: grid; gap: 20px; min-width: 0; scroll-margin-top: 64px; }
+  .sec-head { display: grid; gap: 6px; }
+  .scroll { overflow-x: auto; min-width: 0; }
+
+  /* Hero */
+  header { display: grid; gap: 16px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.04em;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .pill.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); background: var(--good-wash); }
+  .pill.acc { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-wash); }
+  .lede { font-size: 17px; color: var(--muted); line-height: 1.55; }
+
+  .specs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .spec {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 14px 12px;
+    display: grid;
+    gap: 3px;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .spec:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+  .spec b { font: 700 21px/1.15 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+  .spec.hi b { color: var(--accent); }
+  .spec.ok b { color: var(--good); }
+  .spec span { font-size: 12px; color: var(--muted); }
+  @media (max-width: 720px) { .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  /* Cards & SVG */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 22px;
+    display: grid;
+    gap: 18px;
+  }
+  svg text { font-family: var(--sans); fill: var(--ink); }
+  svg .sm { font-size: 12px; fill: var(--muted); }
+  svg .mono { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+
+  /* Interactive controls */
+  .ctrl-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .ctrl-label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-right: 4px; }
+  .seg-btn {
+    font: 600 12.5px/1 var(--mono);
+    padding: 7px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+  .seg-btn[aria-pressed="true"] {
+    background: var(--accent-wash);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* Explorer layout */
+  .explorer {
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 720px) { .explorer { grid-template-columns: minmax(0, 1fr); } }
+  .stage-box {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+    display: grid;
+    gap: 12px;
+  }
+  .grid-stats { display: grid; gap: 8px; }
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .stat-row span { color: var(--muted); }
+  .stat-row b { font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+  .dissect-caption {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .dissect-caption b { display: block; color: var(--ink); margin-bottom: 3px; font-size: 13.5px; }
+  @media (max-width: 680px) { .dissect-caption { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Slider */
+  .slider-row { display: grid; gap: 6px; }
+  .slider-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+  /* Chunk bar visualization */
+  .chunk-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .chunk-pill {
+    height: 18px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    position: relative;
+    overflow: hidden;
+    flex: 1 0 18px;
+    max-width: 28px;
+  }
+  .chunk-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--accent);
+    opacity: 0.85;
+  }
+
+  /* Attention matrix visualizer */
+  .attn-grid {
+    display: grid;
+    grid-template-columns: repeat(24, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .tok-cell {
+    aspect-ratio: 1;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    display: grid;
+    place-items: center;
+    font: 600 10px/1 var(--mono);
+    color: var(--muted);
+    cursor: pointer;
+    transition: transform 0.1s, background 0.12s, border-color 0.12s;
+  }
+  .tok-cell:hover { transform: scale(1.12); z-index: 2; border-color: var(--ink); }
+  .tok-cell.is-query { background: var(--second); border-color: var(--second); color: var(--bg); font-weight: 800; }
+  .tok-cell.is-attend { background: var(--accent-wash); border-color: var(--accent); color: var(--accent); }
+  .tok-cell.is-ctx-only { background: var(--surface); border-color: var(--line-strong); color: var(--muted); opacity: 0.6; }
+  .tok-cell.is-pad { border-style: dashed; opacity: 0.35; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+  /* Pipeline steps */
+  .steps { display: grid; gap: 12px; }
+  .step {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    gap: 14px;
+    align-items: start;
+  }
+  .step-num {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--accent-wash);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+    font: 700 13px/28px var(--mono);
+    text-align: center;
+  }
+  .step-body { display: grid; gap: 4px; }
+  .step-body p { font-size: 13.5px; color: var(--muted); }
+  .step-shape {
+    font: 600 11.5px/1.3 var(--mono);
+    color: var(--second);
+    background: var(--second-wash);
+    border: 1px solid color-mix(in srgb, var(--second) 35%, transparent);
+    padding: 5px 9px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  @media (max-width: 680px) { .step { grid-template-columns: 28px minmax(0, 1fr); } .step-shape { grid-column: 2; justify-self: start; } }
+
+  /* Findings */
+  .findings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 680px) { .findings { grid-template-columns: minmax(0, 1fr); } }
+  .finding {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: grid;
+    gap: 8px;
+    align-content: start;
+  }
+  .finding .tag {
+    font: 600 10.5px/1 var(--mono);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--good);
+  }
+  .finding .tag.warn { color: var(--second); }
+  .finding p { font-size: 13.5px; color: var(--muted); }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  th {
+    font: 600 11px/1.2 var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    background: var(--bg);
+  }
+  tr:last-child td { border-bottom: none; }
+  td.ok { color: var(--good); font-weight: 650; }
+  td.hi { color: var(--accent); font-weight: 650; }
+
+  /* Code blocks */
+  pre {
+    margin: 0;
+    padding: 14px 16px;
+    border-radius: 9px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    font: 12.5px/1.6 var(--mono);
+    overflow-x: auto;
+    color: var(--ink);
+  }
+
+  /* Glossary */
+  dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  dl > div {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: grid;
+    gap: 4px;
+    align-content: start;
+  }
+  dt { font-weight: 650; font-size: 14.5px; }
+  dd { margin: 0; font-size: 13.5px; color: var(--muted); }
+  dd code { color: var(--ink); }
+  @media (max-width: 600px) { dl { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Next */
+  .next { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .next > div { background: var(--surface); border: 1px dashed var(--line-strong); border-radius: 10px; padding: 18px; display: grid; gap: 6px; align-content: start; }
+  .next p { font-size: 14px; color: var(--muted); }
+  @media (max-width: 600px) { .next { grid-template-columns: minmax(0, 1fr); } }
+
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+<link rel="stylesheet" href="chapter.css">
+<link rel="stylesheet" href="audio.css">
+<script src="walkthrough.js" defer></script>
+<script src="audio.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="wordmark" href="index.html">EmbeddingGemma 2 <span>/ Core ML</span></a>
+  <nav aria-label="Chapters"><a href="backbone.html">Backbone</a><a href="vision.html">Vision</a><a href="audio.html" aria-current="page">Audio</a><a href="pipeline.html">Pipeline</a></nav>
+</header>
+<main class="wrap">
+
+
+  <!-- Header -->
+  <header>
+
+    <h1>From sound to audio tokens</h1>
+    <p class="lede">Follow a clip from its waveform to the audio tokens the shared backbone can use.</p>
+
+  </header>
+
+  <!-- Context Diagram -->
+
+  <section class="flow-explorer" aria-label="Explore model stages"><div class="flow-steps" role="group" aria-label="Model stages"><button type="button" aria-pressed="true" aria-controls="flow-0"><strong>Prepare audio</strong><span>16 kHz</span></button><button type="button" aria-pressed="false" aria-controls="flow-1"><strong>Subsample</strong><span>4×</span></button><button type="button" aria-pressed="false" aria-controls="flow-2"><strong>Attend</strong><span>12 layers</span></button><button type="button" aria-pressed="false" aria-controls="flow-3"><strong>Project</strong><span>512 values</span></button></div><div class="flow-panel" id="flow-0"><div class="tone-explorer" aria-label="Rising tone waveform and spectrogram">
+  <div class="tone-top"><span>One second of a rising tone</span><button type="button" id="tone-play">▶ Play sound</button></div>
+  <div class="tone-plot"><span>Waveform</span><canvas id="tone-wave" role="img" aria-label="Waveform of a rising tone"></canvas></div>
+  <div class="tone-plot"><span>Log-mel spectrogram</span><canvas id="tone-spec" role="img" aria-label="Spectrogram of a rising tone, with low frequencies at the bottom and high frequencies at the top"></canvas><div class="tone-axis"><span>0 ms</span><span>250 ms</span><span>500 ms</span><span>750 ms</span><span>1 s</span></div></div>
+  <label class="tone-selection" for="tone-position">Explore a moment <output id="tone-time">0.25 s</output></label><input id="tone-position" type="range" min="0" max="98" value="25" aria-label="Moment in the sound" /><p class="tone-hint">The highlighted window spans 20 ms. The waveform uses a −1 to 1 amplitude scale.</p>
+</div><div><h2>Prepare audio</h2><p>The pipeline prepares a 16 kHz waveform and turns it into a log-mel spectrogram: a picture of how the sound’s frequencies change over time.</p></div></div><div class="flow-panel" id="flow-1" hidden><div class="flow-art" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>→</span><span class="full">1</span></div><div><h2>Subsample</h2><p>The encoder makes the spectrogram’s time sequence roughly four times shorter, so later layers have fewer steps to process.</p></div></div><div class="flow-panel" id="flow-2" hidden><div class="flow-art" aria-hidden="true"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span class="full">11</span></div><div><h2>Attend</h2><p>Twelve Conformer layers use local attention. Each query sees itself and up to 11 earlier tokens.</p></div></div><div class="flow-panel" id="flow-3" hidden><div class="flow-art" aria-hidden="true"><span>audio tokens</span><span>→</span><span class="full">512</span></div><div><h2>Project</h2><p>Each audio token is projected to 512 values. The pipeline passes the valid tokens to the shared backbone.</p></div></div></section>
+  <section class="reference-list"><h2>Look closer</h2>
+  <details class="reference-item"><summary>How audio becomes tokens</summary>
+  <section id="dissection">
+    <div class="sec-head">
+      <p class="muted">Choose a tier and clip length to follow the audio through the encoder. A tier sets how much audio fits; it doesn’t change the token rate.</p>
+    </div>
+
+    <div class="audio-explorer">
+      <ol class="audio-path" aria-label="Audio encoding path">
+        <li><strong>Spectrogram</strong><span>Sound over time</span></li>
+        <li><strong>Subsample</strong><span>Shorter sequence</span></li>
+        <li><strong>Encoder</strong><span>12 layers</span></li>
+        <li><strong>Audio tokens</strong><span>512 values each</span></li>
+      </ol>
+      <div class="audio-controls">
+        <div class="audio-tier-select" role="group" aria-label="Select audio tier">
+          <span>Tier</span>
+          <button class="seg-btn" data-tier="a8" aria-pressed="true">a8</button>
+          <button class="seg-btn" data-tier="a16" aria-pressed="false">a16</button>
+          <button class="seg-btn" data-tier="a30" aria-pressed="false">a30</button>
+          <span id="tier-limit" class="audio-tier-limit">up to 8.17 s</span>
+        </div>
+        <div class="audio-duration">
+          <div class="slider-head"><label for="dur-slider">Clip length</label><strong id="dur-readout">5.00 s</strong></div>
+          <input id="dur-slider" type="range" min="0.5" max="8.17" step="0.01" value="5.0" />
+        </div>
+        <p class="audio-result" aria-live="polite"><strong id="st-tokens">125</strong> valid audio tokens <span>→ 512 values each</span></p>
+        <p class="audio-padding" id="padding-note">79 of 204 slots are padding.</p>
+      </div>
+      <details class="audio-math">
+        <summary>How the numbers work</summary>
+        <p>To make the spectrogram, a 20 ms window moves through the waveform in 10 ms steps. Each complete window produces a frame with 128 frequency bands. A one-second clip gives 99 frames.</p>
+        <p>Subsampling reduces the frame sequence by roughly four. The original model groups the resulting steps into chunks of 12 for attention; each tier is sized to fit whole chunks. Padding fills unused slots and is left out before the backbone.</p>
+        <p id="audio-math-result">At 5.00 s: 80,000 samples → 499 frames → 125 valid tokens. The a8 tier has 816 frame slots and 204 token slots in 17 chunks.</p>
+        <p>The full tier shapes are <code id="svg-mel">(1, 816, 128)</code> at the spectrogram, <code id="svg-sub">(1, 204, 1024)</code> after subsampling, <code id="svg-conf">(1, 204, 1024)</code> after the encoder layers, and <code id="svg-proj">(1, 204, 512)</code> after projection. The first number is the batch size; the others are time steps and values per step.</p>
+      </details>
+    </div>
+  </section>
+  </details>
+
+  <!-- Interactive Chunked Local Self-Attention -->
+  <details class="reference-item"><summary>How audio tokens attend</summary>
+  <section id="attention">
+    <div class="sec-head">
+      <p class="muted">Select a token to see where it can look: itself and up to 11 earlier tokens, even across a chunk boundary. It cannot look ahead.</p>
+    </div>
+
+    <div class="card">
+      <div class="stage-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <span class="mono" style="font-size:12px">First chunk (0–11) &nbsp;|&nbsp; Second chunk (12–23)</span>
+          <span class="mono" id="attn-readout" style="font-size:12px;color:var(--accent)">Query q = 14 (Block 1, offset 2) → attends to k = 3..14 (12 keys)</span>
+        </div>
+        <div class="attn-grid" id="attn-grid" role="grid" aria-label="24 tokens across 2 chunks"></div>
+        <div class="legend">
+          <span><i style="background:var(--second)"></i>Selected token</span>
+          <span><i style="background:var(--accent-wash);border:1px solid var(--accent)"></i>Earlier tokens it can attend to</span>
+          <span><i style="background:var(--surface);border:1px solid var(--line-strong)"></i>Other available positions, masked</span>
+          <span><i style="background:var(--surface-2);border:1px dashed var(--line)"></i>Outside the available positions</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+  </details>
+
+  <details class="reference-item"><summary>What the Core ML export revealed</summary>
+  <section id="findings">
+    <div class="findings">
+      <div class="finding"><h3>One extra token changed the result</h3><p>The attention window included one token too many. The cosine similarity against PyTorch fell to about 0.94; correcting the boundary restored 1.000000 in the standalone check.</p></div>
+      <div class="finding"><h3>Keeping the subsampler aligned</h3><p>Adding explicit zero biases to its normalization layers kept Core ML aligned with PyTorch. Fixed dimensions also avoided a conversion error.</p></div>
+      <div class="finding"><h3>Working with precision</h3><p>The checkpoint uses BF16 weights. The export uses FP16 with some calculations kept in FP32; the comparisons below show how closely the resulting outputs match PyTorch.</p></div>
+      <div class="finding"><h3>Gathering attention context</h3><p>The original model uses <code>unfold</code> to select neighboring positions. For the fixed-size Core ML export, we precompute their indices and gather them instead.</p></div>
+    </div>
+  </section>
+  </details>
+
+  <!-- Key Findings -->
+
+  <!-- Verified Evidence -->
+  <details class="reference-item"><summary>Benchmarks per tier</summary>
+  <section id="evidence">
+    <div class="sec-head">
+      <p class="muted">Core ML runs were measured in isolated processes on Apple Silicon. Physical footprint is the worker’s peak dirty and compressed memory (excluding clean mapped weight files; includes ~290 MB of Python runtime); the end-to-end cases include both the audio encoder and backbone. Cosine similarity compares the Core ML and PyTorch outputs for the same input; values closer to 1 indicate a closer match in direction.</p>
+    </div>
+
+    <div class="card">
+      <h3>1. Standalone Core ML Audio (<code>models/audio_fp16.mlmodelc</code>)</h3>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Tier</th>
+              <th>Clip (Valid Tokens)</th>
+              <th>Warm Load (Cold)</th>
+              <th>Latency</th>
+              <th>Physical footprint</th>
+              <th>Cosine similarity</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>a8</code></td><td>1.5 s (38)</td><td>— (1.83 s)</td><td>22.3 ms</td><td>424 MB</td><td class="ok">0.999989</td></tr>
+            <tr><td><code>a8</code></td><td>8.0 s (200)</td><td>0.24 s</td><td class="hi">15.4 ms</td><td>424 MB</td><td class="ok">0.999985</td></tr>
+            <tr><td><code>a16</code></td><td>12.0 s (300)</td><td>— (1.77 s)</td><td>24.9 ms</td><td>459 MB</td><td class="ok">0.999987</td></tr>
+            <tr><td><code>a16</code></td><td>16.0 s (400)</td><td>0.24 s</td><td class="hi">19.4 ms</td><td>459 MB</td><td class="ok">0.999975</td></tr>
+            <tr><td><code>a30</code></td><td>25.0 s (625)</td><td>— (1.79 s)</td><td>29.4 ms</td><td>510 MB</td><td class="ok">0.999867</td></tr>
+            <tr><td><code>a30</code></td><td>30.0 s (750)</td><td>0.24 s</td><td class="hi">25.5 ms</td><td>510 MB</td><td class="ok">0.999949</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>2. Audio → Backbone compared with PyTorch</h3><p>The two-clip case runs the audio encoder once per clip, then sends both sets of valid tokens to the backbone together.</p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Case</th>
+              <th>Clips</th>
+              <th>Backbone Tier</th>
+              <th>Cosine similarity</th>
+              <th>Max Abs Error</th>
+              <th>Physical footprint</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>single_audio_a8_s512</code></td><td>4.0 s (100 toks)</td><td><code>s512</code></td><td class="ok">0.999999</td><td>2.30e-04</td><td>552 MB</td></tr>
+            <tr><td><code>single_audio_a30_s2048</code></td><td>25.0 s (625 toks)</td><td><code>s2048</code></td><td class="ok">0.999990</td><td>5.46e-04</td><td>1.0 GB</td></tr>
+            <tr><td><code>multi_audio_a8_a16_s2048</code></td><td>3.0 s + 12.0 s (375 toks)</td><td><code>s2048</code></td><td class="ok">0.999996</td><td>2.98e-04</td><td>1.0 GB</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+
+  </section>
+  </details>
+
+  <!-- Glossary -->
+  <details class="reference-item"><summary>Terms used above</summary>
+  <section>
+    <div class="sec-head">
+      </div>
+    <dl>
+      <div><dt>Waveform</dt><dd>The sound represented as samples over time. At 16 kHz, there are 16,000 samples each second.</dd></div>
+      <div><dt>Log-mel spectrogram</dt><dd>A representation of how the strength of different frequency ranges changes over time.</dd></div>
+      <div><dt>Mel bins</dt><dd>Frequency ranges in the spectrogram. Each frame records a value for each of the 128 ranges.</dd></div>
+      <div><dt>Subsampling</dt><dd>Reducing the length of the spectrogram’s time sequence before the encoder layers process it.</dd></div>
+      <div><dt>Token and padding</dt><dd>A token is one step in the encoder’s output. Padding fills unused slots in a fixed-size tier and is left out when the pipeline passes tokens to the backbone.</dd></div>
+      <div><dt>Conformer</dt><dd>An encoder layer that combines self-attention with convolution to capture both fine-grained and wider audio context.</dd></div>
+      <div><dt>Local causal attention</dt><dd>Each token can look at itself and up to 11 earlier tokens, but not later ones.</dd></div>
+    </dl>
+  </section>
+  </details>
+
+  <!-- Reproduce -->
+  <details class="reference-item"><summary>Build and verify</summary>
+  <section id="reproduce">
+    <div class="sec-head">
+      </div>
+    <pre><code><span class="c"># 1. Verify PyTorch wrapper parity</span>
+uv run python -m audio.verify_pytorch
+
+<span class="c"># 2. Export multifunction FP16 Core ML package (561 MB)</span>
+uv run python -m audio.export
+
+<span class="c"># 3. Compile to .mlmodelc</span>
+xcrun coremlcompiler compile models/audio_fp16.mlpackage models/
+
+<span class="c"># 4. Verify Core ML parity, latency, peak memory, and Audio → Backbone handoff</span>
+uv run python -m audio.verify_coreml --model models/audio_fp16.mlmodelc --backbone models/backbone_fp16.mlmodelc</code></pre>
+  </section>
+  </details>
+
+
+  </section>
+  <nav class="keep-exploring" aria-label="Explore other chapters">
+    <h2>Keep exploring</h2>
+    <div class="explore-links">
+      <a href="backbone.html"><strong>Shared backbone</strong><span>How tokens become an embedding.</span></a>
+      <a href="vision.html"><strong>Vision encoder</strong><span>How images become visual tokens.</span></a>
+      <a href="pipeline.html"><strong>Pipeline</strong><span>How inputs travel through the models.</span></a>
+    </div>
+  </nav>
+</main>
+<footer class="site-footer">
+  <p>EmbeddingGemma 2 / Core ML</p>
+  <nav aria-label="Footer">
+    <a href="index.html">Overview</a>
+    <a href="https://github.com/Mannyking/embeddinggemma-2-coreml" target="_blank" rel="noopener">GitHub</a>
+    <a href="https://huggingface.co/google/embeddinggemma-2" target="_blank" rel="noopener">google/embeddinggemma-2</a>
+  </nav>
+</footer>
+
+<script>
+  // Interactive Dissection (tier + duration slider)
+  const TIERS = {
+    a8:  { frames: 816,  tokens: 204, blocks: 17, maxSec: 8.17 },
+    a16: { frames: 1632, tokens: 408, blocks: 34, maxSec: 16.33 },
+    a30: { frames: 3024, tokens: 756, blocks: 63, maxSec: 30.25 },
+  };
+  let curTier = 'a8';
+  const slider = document.getElementById('dur-slider');
+
+  function updateDissection() {
+    const t = TIERS[curTier];
+    const dur = Math.min(parseFloat(slider.value), t.maxSec);
+    const samples = Math.round(dur * 16000);
+    const realFrames = Math.min(t.frames, Math.max(1, Math.floor((samples - 320) / 160) + 1));
+    const validTokens = Math.ceil(realFrames / 4);
+
+    document.getElementById('tier-limit').textContent = `up to ${t.maxSec.toFixed(2)} s`;
+    document.getElementById('dur-readout').textContent = `${dur.toFixed(2)} s`;
+    document.getElementById('st-tokens').textContent = validTokens.toLocaleString();
+    document.getElementById('padding-note').textContent = `${t.tokens - validTokens} of ${t.tokens} slots are padding.`;
+    document.getElementById('audio-math-result').textContent =
+      `At ${dur.toFixed(2)} s: ${samples.toLocaleString()} samples → ${realFrames.toLocaleString()} frames → ${validTokens} valid tokens. The ${curTier} tier has ${t.frames.toLocaleString()} frame slots and ${t.tokens} token slots in ${t.blocks} chunks.`;
+    document.getElementById('svg-mel').textContent = `(1, ${t.frames}, 128)`;
+    document.getElementById('svg-sub').textContent = `(1, ${t.tokens}, 1024)`;
+    document.getElementById('svg-conf').textContent = `(1, ${t.tokens}, 1024)`;
+    document.getElementById('svg-proj').textContent = `(1, ${t.tokens}, 512)`;
+  }
+
+  document.querySelectorAll('[data-tier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      curTier = btn.dataset.tier;
+      document.querySelectorAll('[data-tier]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      const t = TIERS[curTier];
+      slider.max = String(t.maxSec);
+      if (parseFloat(slider.value) > t.maxSec) slider.value = String(t.maxSec);
+      updateDissection();
+    });
+  });
+  slider.addEventListener('input', updateDissection);
+  updateDissection();
+
+  // Interactive Chunked Local Self-Attention (2 chunks = 24 tokens)
+  const attnGrid = document.getElementById('attn-grid');
+  const attnReadout = document.getElementById('attn-readout');
+  let selectedQ = 14;
+
+  function renderAttn() {
+    attnGrid.innerHTML = '';
+    const block = Math.floor(selectedQ / 12);
+    const offset = selectedQ % 12;
+    // Block b gathers context keys k in [b*12 - 12 .. b*12 + 11]
+    const ctxStart = block * 12 - 12;
+    const ctxEnd = block * 12 + 11;
+    const attStart = Math.max(0, selectedQ - 11);
+    const attEnd = selectedQ;
+    const count = attEnd - attStart + 1;
+
+    attnReadout.textContent =
+      `Token ${selectedQ} can attend to tokens ${attStart}–${attEnd} (${count} total)`;
+
+    for (let k = 0; k < 24; k++) {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'tok-cell';
+      cell.textContent = String(k);
+      if (k === selectedQ) {
+        cell.classList.add('is-query');
+      } else if (k >= attStart && k <= attEnd) {
+        cell.classList.add('is-attend');
+      } else if (k >= ctxStart && k <= ctxEnd) {
+        cell.classList.add('is-ctx-only');
+      } else {
+        cell.classList.add('is-pad');
+      }
+      cell.addEventListener('mouseenter', () => { selectedQ = k; renderAttn(); });
+      cell.addEventListener('click', () => { selectedQ = k; renderAttn(); });
+      attnGrid.appendChild(cell);
+    }
+  }
+  renderAttn();
+</script>
+</body>
+</html>

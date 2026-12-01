@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Shared Backbone · EmbeddingGemma 2 on Core ML</title>
+<style>
+  /* Layout: one reading column; each section leads with a diagram, text is captions only. */
+  /* Dark always. Light palette kept only for an explicit data-theme="light" on <html>. */
+  :root {
+    --bg: #0f1216;
+    --surface: #161a20;
+    --ink: #e6e9ed;
+    --muted: #97a1ae;
+    --line: #2a3039;
+    --accent: #52b4bb;       /* sliding-window layers, FP16, "the backbone" */
+    --accent-wash: #15292b;
+    --second: #e09a52;       /* full-attention layers, FP32 */
+    --second-wash: #2e2216;
+    --bad: #f07167;
+    --good: #4cc38a;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f5f6f8; --surface: #ffffff; --ink: #151a21; --muted: #5d6673; --line: #dde1e7;
+    --accent: #0b6b72; --accent-wash: #e3f0f1; --second: #a85a12; --second-wash: #f6ebdf;
+    --bad: #b42318; --good: #18794e; color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 880px;
+    margin: 0 auto;
+    padding-block: 48px 72px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid;
+    gap: 64px;
+  }
+  h1, h2, h3 { margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+  h1 { font-size: 32px; line-height: 1.15; font-weight: 700; }
+  h2 { font-size: 21px; font-weight: 650; }
+  h3 { font-size: 16px; font-weight: 650; }
+  p { margin: 0; max-width: 65ch; }
+  code, .mono { font-family: var(--mono); font-size: 0.9em; }
+  .muted { color: var(--muted); }
+  .eyebrow {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  section { display: grid; gap: 20px; min-width: 0; }
+  .sec-head { display: grid; gap: 6px; }
+  .scroll { overflow-x: auto; min-width: 0; }
+
+  /* Header */
+  header { display: grid; gap: 14px; }
+  .lede { font-size: 17px; color: var(--muted); }
+  .specs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    margin-top: 10px;
+  }
+  .spec { padding: 14px 12px 14px 0; display: grid; gap: 2px; }
+  .spec + .spec { padding-left: 14px; border-left: 1px solid var(--line); }
+  .spec b { font: 650 20px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+  .spec span { font-size: 12.5px; color: var(--muted); }
+  @media (max-width: 680px) {
+    .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .spec, .spec + .spec { padding: 12px 0; border-left: 0; border-top: 1px solid var(--line); }
+    .spec:nth-child(-n+2) { border-top: 0; }
+    .spec:nth-child(even) { padding-left: 14px; border-left: 1px solid var(--line); }
+  }
+
+  /* SVG diagram text */
+  svg text { font-family: var(--sans); fill: var(--ink); }
+  svg .sm { font-size: 12px; fill: var(--muted); }
+  svg .mono { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+
+  /* Pipeline */
+  .flow { display: grid; gap: 0; }
+  .io {
+    font: 12.5px/1.4 var(--mono);
+    color: var(--muted);
+    padding: 6px 0 6px 21px;
+    border-left: 2px solid var(--line);
+    margin-left: 13px;
+  }
+  .io b { color: var(--ink); font-weight: 600; }
+  .stage {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+    padding: 14px 16px 14px 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .stage .n {
+    font: 600 12px/28px var(--mono);
+    text-align: center;
+    color: var(--accent);
+    width: 28px;
+    height: 28px;
+    margin-left: 12px;
+    border-radius: 50%;
+    background: var(--accent-wash);
+  }
+  .stage .what { display: grid; gap: 2px; padding-left: 14px; }
+  .stage .what span { color: var(--muted); font-size: 14px; }
+  .stage .cml { font-size: 13.5px; color: var(--muted); border-left: 1px solid var(--line); padding-left: 14px; }
+  .stage .cml strong { display: block; font: 600 10.5px/1.6 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  .stage.layers { grid-template-columns: 28px minmax(0, 1fr); }
+  @media (max-width: 640px) {
+    .stage { grid-template-columns: 28px minmax(0, 1fr); }
+    .stage .cml { grid-column: 2; border-left: 0; padding-left: 14px; }
+  }
+
+  .strip { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px; margin-top: 10px; }
+  .cell {
+    height: 30px;
+    border-radius: 3px;
+    display: grid; place-items: center;
+    font: 10px var(--mono);
+    background: var(--accent-wash);
+    color: var(--accent);
+  }
+  .cell.full { background: var(--second); color: var(--surface); font-weight: 700; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+  /* Fixes */
+  .toc { display: flex; flex-wrap: wrap; gap: 8px; }
+  .toc a {
+    font-size: 13.5px; color: var(--ink); text-decoration: none;
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; background: var(--surface);
+  }
+  .toc a:hover, .toc a:focus-visible { border-color: var(--accent); }
+  .toc a span { font-family: var(--mono); color: var(--muted); margin-right: 6px; }
+  .fix {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 22px;
+    display: grid;
+    gap: 18px;
+    scroll-margin-top: 16px;
+  }
+  .fix-head { display: grid; gap: 6px; }
+  .fix-head .eyebrow { color: var(--accent); }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .pair > div { display: grid; gap: 4px; align-content: start; min-width: 0; }
+  .tag { font: 600 10.5px/1.6 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+  .tag.bad { color: var(--bad); }
+  .tag.good { color: var(--good); }
+  .pair p { font-size: 14px; }
+  @media (max-width: 600px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+
+  .deltas { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+  .delta { border-top: 2px solid var(--line); padding-top: 8px; display: grid; gap: 2px; }
+  .delta .lbl { font-size: 12.5px; color: var(--muted); }
+  .delta .vals { font: 600 15px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+  .delta .from { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 1px; font-weight: 500; }
+  .delta .to { color: var(--good); }
+  .delta .arr { color: var(--muted); margin: 0 6px; font-weight: 400; }
+
+  pre {
+    margin: 0;
+    font: 12.5px/1.6 var(--mono);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 12px 14px;
+    overflow-x: auto;
+  }
+  pre .c { color: var(--muted); }
+  .handoff {
+    font-size: 13.5px; color: var(--muted);
+    display: flex; gap: 8px; align-items: baseline;
+  }
+  .handoff b { color: var(--ink); }
+
+  /* Fix 1 visual */
+  .mf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .mf > div { border: 1px dashed var(--line); border-radius: 8px; padding: 14px; display: grid; gap: 10px; align-content: start; }
+  .mf .fns { display: flex; flex-wrap: wrap; gap: 5px; }
+  .mf .fn { font: 12px var(--mono); padding: 4px 8px; border-radius: 4px; background: var(--accent-wash); color: var(--accent); }
+  .mf .fn.flex { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+  .mf .wbin { font: 12px var(--mono); padding: 8px; border-radius: 4px; text-align: center; border: 1px solid var(--accent); color: var(--ink); }
+  .mf .runs { font-size: 12.5px; color: var(--muted); }
+  .mf .runs b { font-family: var(--mono); }
+  .mf .runs b.bad { color: var(--bad); }
+  .mf .runs b.good { color: var(--good); }
+  @media (max-width: 560px) { .mf { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Fix 2 sim */
+  .sim { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; align-items: center; }
+  .sim svg { width: 100%; height: auto; display: block; }
+  .readout { display: grid; gap: 10px; }
+  .readout label { font-size: 13px; color: var(--muted); display: grid; gap: 6px; }
+  .readout input { width: 100%; accent-color: var(--accent); }
+  .ro { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 6px; font-size: 13.5px; }
+  .ro b { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  @media (max-width: 600px) { .sim { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Fix 3 visual */
+  .fold { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 18px; align-items: center; }
+  .fold svg { width: 150px; height: 150px; display: block; }
+  .fold ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
+  @media (max-width: 480px) { .fold { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Fix 4 visual */
+  .ops { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .ops > div { display: grid; gap: 8px; align-content: start; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { font: 12px var(--mono); padding: 3px 8px; border-radius: 4px; }
+  .chip.f32 { background: var(--second-wash); color: var(--second); }
+  .chip.f16 { background: var(--accent-wash); color: var(--accent); }
+  .ops small { font-size: 12.5px; color: var(--muted); }
+  @media (max-width: 560px) { .ops { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Benchmarks */
+  .bench { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; gap: 18px; }
+  .bench svg { width: 100%; height: auto; display: block; min-width: 520px; }
+  .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .notes div { font-size: 13.5px; color: var(--muted); }
+  .notes b { display: block; color: var(--ink); font: 600 15px/1.4 var(--mono); }
+  @media (max-width: 600px) { .notes { grid-template-columns: minmax(0, 1fr); } }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 13px; }
+  th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  th { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  td { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+
+  /* Glossary */
+  dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px 28px; }
+  dl > div { display: grid; gap: 4px; align-content: start; }
+  dt { font-weight: 650; }
+  dd { margin: 0; font-size: 14px; color: var(--muted); }
+  dd code { color: var(--ink); }
+  @media (max-width: 600px) { dl { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Next */
+  .next { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .next > div { border: 1px dashed var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 6px; align-content: start; }
+  .next p { font-size: 14px; color: var(--muted); }
+  @media (max-width: 600px) { .next { grid-template-columns: minmax(0, 1fr); } }
+
+  a:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+<link rel="stylesheet" href="chapter.css">
+<script src="walkthrough.js" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <a class="wordmark" href="index.html">EmbeddingGemma 2 <span>/ Core ML</span></a>
+  <nav aria-label="Chapters"><a href="backbone.html" aria-current="page">Backbone</a><a href="vision.html">Vision</a><a href="audio.html">Audio</a><a href="pipeline.html">Pipeline</a></nav>
+</header>
+<main class="wrap">
+
+
+  <!-- Header -->
+  <header>
+
+    <h1>One backbone for text, images, and audio</h1>
+    <p class="lede">The backbone turns a sequence of text and media tokens into one 768-dimensional embedding. The first export could accept several sequence lengths, but Core ML ran it on the CPU. Giving each length its own function brought the work back to the GPU.</p>
+
+  </header>
+
+  <!-- Where it fits -->
+
+  <section class="flow-explorer" aria-label="Explore model stages"><div class="flow-steps" role="group" aria-label="Model stages"><button type="button" aria-pressed="true" aria-controls="flow-0"><strong>Join inputs</strong><span>Text + media</span></button><button type="button" aria-pressed="false" aria-controls="flow-1"><strong>Add positions</strong><span>Masks + RoPE</span></button><button type="button" aria-pressed="false" aria-controls="flow-2"><strong>Encode</strong><span>24 layers</span></button><button type="button" aria-pressed="false" aria-controls="flow-3"><strong>Pool</strong><span>768 values</span></button></div><div class="flow-panel" id="flow-0"><div class="flow-art" aria-hidden="true"><span>text</span><span class="media">image</span><span>text</span><span class="media">audio</span></div><div><h2>Join inputs</h2><p>Text tokens and 512-value media vectors share a sequence. Placeholder positions tell the backbone where media belongs.</p></div></div><div class="flow-panel" id="flow-1" hidden><div class="flow-art" aria-hidden="true"><span>0</span><span>1</span><span>2</span><span>…</span><span>N−1</span></div><div><h2>Add positions</h2><p>Each token has a position in the sequence: 0, 1, 2, and so on. The backbone uses those positions in attention.</p></div></div><div class="flow-panel" id="flow-2" hidden><div class="flow-art" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span class="full">6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span class="full">12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span><span class="full">18</span><span>19</span><span>20</span><span>21</span><span>22</span><span>23</span><span class="full">24</span></div><div><h2>Encode</h2><p>Twenty sliding-window layers and four full-attention layers process the sequence.</p></div></div><div class="flow-panel" id="flow-3" hidden><div class="flow-art" aria-hidden="true"><span>tokens</span><span>→</span><span class="full">768</span></div><div><h2>Pool</h2><p>Average the real tokens, project from 512 to 768 values, and normalize the embedding.</p></div></div></section>
+  <section class="reference-list"><h2>Look closer</h2>
+  <details class="reference-item"><summary>Where the backbone fits</summary>
+  <section>
+    <div class="sec-head">
+      <p class="muted">This port exports three Core ML models. For a text-only request, the pipeline calls the backbone directly. For images or audio, it runs the corresponding encoder first and inserts the resulting vectors into the text sequence.</p>
+    </div>
+    <div class="scroll">
+      <svg viewBox="0 0 800 230" role="img" aria-label="Vision and audio encoders feed soft tokens into the shared backbone, which outputs a 768-dim embedding" style="min-width:600px;width:100%;height:auto;display:block">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/>
+          </marker>
+        </defs>
+        <!-- inputs -->
+        <text x="0" y="40" class="sm">Image / video frame</text>
+        <text x="0" y="118" class="sm">Audio clip</text>
+        <text x="0" y="196" class="sm">Text + placeholders</text>
+        <line x1="128" y1="36" x2="168" y2="36" stroke="var(--muted)" stroke-width="1.2" marker-end="url(#ah)"/>
+        <line x1="82" y1="114" x2="168" y2="114" stroke="var(--muted)" stroke-width="1.2" marker-end="url(#ah)"/>
+        <line x1="130" y1="192" x2="392" y2="192" stroke="var(--muted)" stroke-width="1.2" marker-end="url(#ah)"/>
+        <!-- encoders -->
+        <rect x="172" y="12" width="168" height="50" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-dasharray="4 3"/>
+        <text x="186" y="34" font-size="13.5" font-weight="600">Vision encoder</text>
+        <text x="186" y="52" class="sm">168M parameters</text>
+        <rect x="172" y="90" width="168" height="50" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-dasharray="4 3"/>
+        <text x="186" y="112" font-size="13.5" font-weight="600">Audio encoder</text>
+        <text x="186" y="130" class="sm">306M parameters</text>
+        <!-- soft tokens -->
+        <path d="M340,37 C370,37 370,120 392,120" fill="none" stroke="var(--muted)" stroke-width="1.2" marker-end="url(#ah)"/>
+        <path d="M340,115 C365,115 370,128 392,128" fill="none" stroke="var(--muted)" stroke-width="1.2" marker-end="url(#ah)"/>
+        <text x="388" y="78" class="mono">(1, M, 512)</text>
+        <!-- backbone -->
+        <rect x="396" y="96" width="186" height="112" rx="8" fill="var(--accent-wash)" stroke="var(--accent)" stroke-width="1.5"/>
+        <text x="412" y="124" font-size="15" font-weight="700" style="fill:var(--accent)">Shared backbone</text>
+        <text x="412" y="144" class="sm">271M parameters</text>
+        <text x="412" y="178" class="mono">input_ids (1, N)</text>
+        <text x="412" y="195" class="mono">attention_mask (1, N)</text>
+        <!-- output -->
+        <line x1="582" y1="152" x2="624" y2="152" stroke="var(--muted)" stroke-width="1.2" marker-end="url(#ah)"/>
+        <text x="632" y="148" font-size="13.5" font-weight="600">Embedding</text>
+        <text x="632" y="166" class="mono">(1, 768), unit length</text>
+      </svg>
+    </div>
+  </section>
+  </details>
+
+
+  <!-- Fixes -->
+
+
+  <!-- Inside the backbone -->
+  <details class="reference-item"><summary>Inside the backbone</summary>
+  <section id="pipeline">
+    <div class="sec-head">
+      <p class="muted">Follow the sequence from token lookup to a single embedding. The shapes show what each stage passes to the next.</p>
+    </div>
+
+    <div class="flow">
+      <div class="io"><b>in</b> input_ids (1, N) · attention_mask (1, N) · media_features (1, M, 512)</div>
+
+      <div class="stage">
+        <div class="n">1</div>
+        <div class="what"><h3>Embed and fuse media</h3><span>Look up 512-dim token embeddings, then drop vision/audio soft tokens into their placeholder slots.</span></div>
+        <div class="cml"><strong>Core ML change</strong>Number the media placeholders with <code>cumsum</code>, pick their vectors with <code>gather</code>, and insert them with <code>where</code>. Text-only calls provide a dummy zero row.</div>
+      </div>
+      <div class="io"><b>→</b> (1, N, 512)</div>
+
+      <div class="stage">
+        <div class="n">2</div>
+        <div class="what"><h3>Per-layer embeddings</h3><span>Project to one 512-dim slice per layer, used later to gate each of the 24 layers.</span></div>
+        <div class="cml"><strong>Core ML change</strong>Use a fixed <code>reshape(1, -1, 24, 512)</code> so tracing avoids an unsupported <code>aten::Int</code> operation.</div>
+      </div>
+      <div class="io"><b>→</b> (1, N, 24, 512)</div>
+
+      <div class="stage">
+        <div class="n">3</div>
+        <div class="what"><h3>Positions and masks</h3><span>Positions 0…N−1 for RoPE, plus a full mask and a sliding-window mask (|q − k| ≤ 512).</span></div>
+        <div class="cml"><strong>Core ML change</strong>Create positions with a fixed <code>arange</code> and a runtime zero. Use −30000 to block attention in the masks.</div>
+      </div>
+      <div class="io"><b>→</b> pos (N) · two (N × N) masks</div>
+
+      <div class="stage layers">
+        <div class="n">4</div>
+        <div class="what">
+          <h3>24 encoder layers</h3>
+          <span>Attention, then MLP, then the per-layer gate. Five sliding-window layers, then one full-attention layer, four times over.</span>
+          <div class="strip" id="strip" aria-label="24 layers; layers 5, 11, 17 and 23 use full attention"></div>
+          <div class="legend">
+            <span><i style="background:var(--accent-wash);border:1px solid var(--accent)"></i>Sliding window · 2 KV heads · head_dim 256</span>
+            <span><i style="background:var(--second)"></i>Full attention · 1 KV head · head_dim 512</span>
+          </div>
+        </div>
+      </div>
+      <div class="io"><b>→</b> (1, N, 512)</div>
+
+      <div class="stage">
+        <div class="n">5</div>
+        <div class="what"><h3>Pool, project, normalize</h3><span>Average over real tokens only, project 512 → 768, scale to unit length.</span></div>
+        <div class="cml"><strong>Core ML change</strong>Average the tokens before projecting. Because the projection is linear and has no bias, this gives the same result with one projection instead of one per token.</div>
+      </div>
+      <div class="io"><b>out</b> (1, 768)</div>
+    </div>
+  </section>
+  </details>
+
+  <details class="reference-item"><summary>What the Core ML export revealed</summary>
+  <section id="findings">
+    <div class="sec-head">
+      <p class="muted">Fixes 2 and 3 are linked: the fix for the counting limit caused the baked-in mask.</p>
+    </div>
+    <nav class="toc" aria-label="Fixes">
+      <a href="#fix-1"><span>1</span>Static tiers</a>
+      <a href="#fix-2"><span>2</span>FP16 counting limit</a>
+      <a href="#fix-3"><span>3</span>Baked-in mask</a>
+      <a href="#fix-4"><span>4</span>FP32 where it matters</a>
+    </nav>
+
+    <!-- Fix 1 -->
+    <article class="fix" id="fix-1">
+      <div class="fix-head">
+        <h3>Flexible shapes pushed everything onto the CPU</h3>
+      </div>
+      <div class="mf">
+        <div>
+          <span class="tag bad">Before · EnumeratedShapes</span>
+          <div class="fns"><span class="fn flex">main · any of 128…8192</span></div>
+          <div class="runs">Runs on <b class="bad">CPU</b>. Plans 8192 × 8192 buffers at load.</div>
+        </div>
+        <div>
+          <span class="tag good">After · iOS 18 multifunction</span>
+          <div class="fns"><span class="fn">s128</span><span class="fn">s512</span><span class="fn">s2048</span><span class="fn">s4096</span><span class="fn">s8192</span></div>
+          <div class="wbin">↓ one shared weight.bin · 521 MB</div>
+          <div class="runs">Static shapes run 100% on <b class="good">Metal GPU</b> (2,812 / 2,812 ops via <code>MLComputePlan</code>).</div>
+        </div>
+      </div>
+      <div class="deltas">
+        <div class="delta"><span class="lbl">s512 latency</span><span class="vals"><span class="from">15,036 ms</span><span class="arr">→</span><span class="to">15.2 ms</span></span></div>
+        <div class="delta"><span class="lbl">Peak RSS at load</span><span class="vals"><span class="from">18.74 GiB</span><span class="arr">→</span><span class="to">4.13 GiB</span></span></div>
+        <div class="delta"><span class="lbl">s2048</span><span class="vals"><span class="from">segfault</span><span class="arr">→</span><span class="to">57.3 ms</span></span></div>
+      </div>
+<pre><span class="c"># backbone/export.py</span>
+desc = ct.utils.MultiFunctionDescriptor()
+for tier, pkg in tier_paths:
+    desc.add_function(str(pkg), src_function_name="main", target_function_name=f"s{tier}")
+ct.utils.save_multifunction(desc, "models/backbone_fp16.mlpackage")</pre>
+    </article>
+
+    <!-- Fix 2 -->
+    <article class="fix" id="fix-2">
+      <div class="fix-head">
+        <h3>The position counter stalled at 2,048</h3>
+      </div>
+      <div class="pair">
+        <div><span class="tag bad">Before</span><p>Positions came from <code>cumsum(ones) − 1</code>. The Neural Engine runs <code>cumsum</code> in FP16, where 2048 + 1 = 2048.</p></div>
+        <div><span class="tag good">After</span><p>Each tier has a fixed length, so positions are a plain <code>torch.arange(N)</code>. Exact up to 8191.</p></div>
+      </div>
+      <div class="sim">
+        <svg viewBox="0 0 330 210" role="img" aria-label="True position rises linearly to 8191; the FP16 cumsum position flattens at 2048">
+          <g stroke="var(--line)" stroke-width="1">
+            <line x1="40" y1="20" x2="310" y2="20"/><line x1="40" y1="65" x2="310" y2="65"/>
+            <line x1="40" y1="110" x2="310" y2="110"/><line x1="40" y1="155" x2="310" y2="155"/>
+          </g>
+          <line x1="40" y1="180" x2="310" y2="180" stroke="var(--muted)" stroke-width="1"/>
+          <g class="mono" text-anchor="end">
+            <text x="34" y="184">0</text><text x="34" y="139">2048</text><text x="34" y="94">4096</text>
+            <text x="34" y="49">6144</text>
+          </g>
+          <g class="mono" text-anchor="middle">
+            <text x="40" y="198">0</text><text x="107.5" y="198">2048</text><text x="175" y="198">4096</text>
+            <text x="242.5" y="198">6144</text><text x="310" y="198">8192</text>
+          </g>
+          <line x1="40" y1="180" x2="310" y2="0" stroke="var(--good)" stroke-width="2"/>
+          <polyline points="40,180 107.5,135 310,135" fill="none" stroke="var(--bad)" stroke-width="2" stroke-dasharray="5 3"/>
+          <line id="sim-guide" x1="175" y1="0" x2="175" y2="180" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3"/>
+          <circle id="sim-dot-true" cx="175" cy="90" r="4.5" fill="var(--good)"/>
+          <circle id="sim-dot-fp16" cx="175" cy="135" r="4.5" fill="var(--bad)"/>
+          <text x="250" y="30" font-size="12" style="fill:var(--good)">arange</text>
+          <text x="230" y="128" font-size="12" style="fill:var(--bad)">FP16 cumsum</text>
+        </svg>
+        <div class="readout">
+          <label for="pos-slider">Token index
+            <input type="range" id="pos-slider" min="0" max="8191" value="4096" />
+          </label>
+          <div class="ro"><span>True position</span><b id="sim-true" style="color:var(--good)">4096</b></div>
+          <div class="ro"><span>FP16 cumsum gives</span><b id="sim-fp16" style="color:var(--bad)">2048</b></div>
+          <div class="ro"><span>Off by</span><b id="sim-err">2048 tokens</b></div>
+        </div>
+      </div>
+      <div class="deltas">
+        <div class="delta"><span class="lbl">s4096 cosine</span><span class="vals"><span class="from">0.9898</span><span class="arr">→</span><span class="to">1.000000</span></span></div>
+        <div class="delta"><span class="lbl">s8192 cosine</span><span class="vals"><span class="from">0.9774</span><span class="arr">→</span><span class="to">1.000000</span></span></div>
+      </div>
+      <div class="handoff"><b>↓</b><span>Using a plain <code>arange</code> made the mask a constant, which caused problem 3.</span></div>
+    </article>
+
+    <!-- Fix 3 -->
+    <article class="fix" id="fix-3">
+      <div class="fix-head">
+        <h3>Core ML baked the 8K mask into the weights</h3>
+      </div>
+      <div class="fold">
+        <svg viewBox="0 0 100 100" role="img" aria-label="Sliding-window mask: a diagonal band where the query and key are within 512 positions">
+          <rect x="0" y="0" width="100" height="100" fill="var(--bg)" stroke="var(--line)" stroke-width="0.8"/>
+          <polygon points="0,0 6.25,0 100,93.75 100,100 93.75,100 0,6.25" fill="var(--accent)" opacity="0.85"/>
+        </svg>
+        <ul>
+          <li>With fixed positions, the sliding-window mask became a constant.</li>
+          <li>Core ML folded all 8192 × 8192 = 67M values into <code>weight.bin</code>.</li>
+          <li>Fix: add a zero that Core ML can only know at runtime. Positions stay exact; the mask is built at load instead.</li>
+        </ul>
+      </div>
+      <div class="deltas">
+        <div class="delta"><span class="lbl">Package size</span><span class="vals"><span class="from">649 MB</span><span class="arr">→</span><span class="to">521 MB</span></span></div>
+        <div class="delta"><span class="lbl">Compiled .mlmodelc</span><span class="vals"><span class="from">1.1 GB</span><span class="arr">→</span><span class="to">521 MB</span></span></div>
+        <div class="delta"><span class="lbl">Cold load</span><span class="vals"><span class="from">11.7 s</span><span class="arr">→</span><span class="to">3.5 s</span></span></div>
+        <div class="delta"><span class="lbl">Peak RSS</span><span class="vals"><span class="from">5.00 GiB</span><span class="arr">→</span><span class="to">4.15 GiB</span></span></div>
+      </div>
+<pre><span class="c"># backbone/wrapper.py</span>
+pos = torch.arange(seq_len, dtype=torch.int32)
+runtime_zero = (attention_mask[0] &lt; 0).to(torch.int32)  <span class="c"># always 0, but only known at runtime</span>
+pos_runtime = pos + runtime_zero</pre>
+    </article>
+
+    <!-- Fix 4 -->
+    <article class="fix" id="fix-4">
+      <div class="fix-head">
+        <h3>A few more FP32 operations improved the PyTorch match</h3>
+      </div>
+      <p>The first export kept RMSNorm in FP32, but its embeddings still drifted from PyTorch. Keeping the RoPE position calculations and sums in FP32 brought the outputs closer, especially for mixed text and media.</p>
+      <div class="ops">
+        <div>
+          <span class="tag" style="color:var(--second)">FP32</span>
+          <div class="chips">
+            <span class="chip f32">pow</span><span class="chip f32">reduce_mean</span><span class="chip f32">rsqrt</span><span class="chip f32">sqrt</span><span class="chip f32">eps add</span>
+          </div>
+          <small>RMSNorm. Squaring large activations overflows FP16’s 65,504 ceiling.</small>
+          <div class="chips">
+            <span class="chip f32">cast → mul → concat</span><span class="chip f32">cos</span><span class="chip f32">sin</span>
+          </div>
+          <small>RoPE angles. FP16 loses angle precision at positions 4K–8K.</small>
+          <div class="chips">
+            <span class="chip f32">reduce_sum</span><span class="chip f32">cumsum</span>
+          </div>
+          <small>Sums over thousands of tokens, and media slot indexing.</small>
+        </div>
+        <div>
+          <span class="tag" style="color:var(--accent)">FP16</span>
+          <div class="chips"><span class="chip f16">everything else</span></div>
+          <small>Weights, matmuls, MLPs and softmax. No measured speed cost from the FP32 ops.</small>
+        </div>
+      </div>
+      <div class="deltas">
+        <div class="delta"><span class="lbl">Mixed media + text, s512</span><span class="vals"><span class="from">0.997073</span><span class="arr">→</span><span class="to">0.999984</span></span></div>
+        <div class="delta"><span class="lbl">Text, s2048</span><span class="vals"><span class="from">0.999677</span><span class="arr">→</span><span class="to">1.000000</span></span></div>
+      </div>
+    </article>
+  </section>
+  </details>
+
+  <details class="reference-item"><summary>Benchmarks per tier</summary>
+  <section id="evidence">
+    <div class="sec-head">
+      <p class="muted">Compiled <code>.mlmodelc</code>, all compute units. Physical footprint is the isolated worker’s peak dirty and compressed memory (the metric iOS Jetsam enforces, excluding clean mapped weight files; includes ~290 MB of Python runtime). Cosine similarity compares Core ML and PyTorch outputs for the same input; closer to 1 means their directions match more closely.</p>
+    </div>
+    <div class="bench">
+      <h3>Latency</h3>
+      <div class="scroll"><svg id="lat-chart" viewBox="0 0 640 230" role="img" aria-label="Latency by tier"></svg></div>
+      <div class="notes">
+        <div><b>452 MB–5.6 GB</b>Physical footprint scales with tier length (452 MB at s128, 5.6 GB at s8192).</div>
+        <div><b>3.5–3.9 s</b>Cold load per tier. 0.35 s once warm.</div>
+        <div><b>≤ 2.03e-04</b>Max absolute error on text tiers.</div>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Tier</th><th>Real tokens</th><th>Load</th><th>Latency</th><th>Physical footprint</th><th>Cosine similarity</th><th>Max abs err</th></tr></thead>
+          <tbody id="bench-table"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  </details>
+
+  <!-- Glossary -->
+  <details class="reference-item"><summary>Terms used above</summary>
+  <section>
+    <div class="sec-head">
+      </div>
+    <dl>
+      <div><dt>RMSNorm</dt><dd><code>x / sqrt(mean(x²) + ε)</code>. LayerNorm without the mean subtraction.</dd></div>
+      <div><dt>Masked mean pooling</dt><dd><code>sum(h · mask) / sum(mask)</code>. Padding never dilutes the vector.</dd></div>
+      <div><dt>L2 normalization</dt><dd><code>v / ‖v‖</code>. Unit length, so dot product equals cosine similarity.</dd></div>
+      <div><dt>Multifunction package</dt><dd>iOS 18+. Several static entry points in one <code>.mlpackage</code>, sharing one copy of the weights.</dd></div>
+      <div><dt>Sliding-window attention</dt><dd>Each token attends only to tokens within 512 positions. Used in 20 of 24 layers.</dd></div>
+      <div><dt>RoPE</dt><dd>Rotary Position Embedding. Encodes each token’s position by rotating its query and key vectors before attention.</dd></div>
+      <div><dt>Constant folding</dt><dd>The compiler precomputes anything that doesn’t depend on inputs and stores the result.</dd></div>
+    </dl>
+  </section>
+  </details>
+
+  <!-- Reproduce + Next -->
+  <details class="reference-item"><summary>Build and verify</summary>
+  <section id="reproduce">
+    <div class="sec-head">
+      </div>
+<pre><code><span class="c"># 1. Verify PyTorch wrapper parity</span>
+uv run python -m backbone.verify_pytorch
+
+<span class="c"># 2. Export multifunction FP16 Core ML package (521 MB)</span>
+uv run python -m backbone.export
+
+<span class="c"># 3. Compile to .mlmodelc</span>
+xcrun coremlcompiler compile models/backbone_fp16.mlpackage models/
+
+<span class="c"># 4. Verify Core ML parity, latency, and peak memory</span>
+uv run python -m backbone.verify_coreml --model models/backbone_fp16.mlmodelc</code></pre>
+  </section>
+  </details>
+
+
+  </section>
+  <nav class="keep-exploring" aria-label="Explore other chapters">
+    <h2>Keep exploring</h2>
+    <div class="explore-links">
+      <a href="vision.html"><strong>Vision encoder</strong><span>How images become visual tokens.</span></a>
+      <a href="audio.html"><strong>Audio encoder</strong><span>How sound becomes audio tokens.</span></a>
+      <a href="pipeline.html"><strong>Pipeline</strong><span>How inputs travel through the models.</span></a>
+    </div>
+  </nav>
+</main>
+<footer class="site-footer">
+  <p>EmbeddingGemma 2 / Core ML</p>
+  <nav aria-label="Footer">
+    <a href="index.html">Overview</a>
+    <a href="https://github.com/Mannyking/embeddinggemma-2-coreml" target="_blank" rel="noopener">GitHub</a>
+    <a href="https://huggingface.co/google/embeddinggemma-2" target="_blank" rel="noopener">google/embeddinggemma-2</a>
+  </nav>
+</footer>
+
+<script>
+  // 24-layer strip
+  const full = new Set([5, 11, 17, 23]);
+  document.getElementById("strip").innerHTML = Array.from({ length: 24 }, (_, i) =>
+    `<div class="cell${full.has(i) ? " full" : ""}" title="Layer ${i}: ${full.has(i) ? "full attention" : "sliding window"}">${i}</div>`
+  ).join("");
+
+  // FP16 cumsum simulator (chart: x 40→310 over 0..8192, y 180→0 over 0..8192)
+  const slider = document.getElementById("pos-slider");
+  const X = v => 40 + (v / 8192) * 270;
+  const Y = v => 180 - (v / 8192) * 180;
+  function updateSim() {
+    const v = Number(slider.value);
+    const fp = Math.min(v, 2048);
+    const x = X(v);
+    document.getElementById("sim-guide").setAttribute("x1", x);
+    document.getElementById("sim-guide").setAttribute("x2", x);
+    const dt = document.getElementById("sim-dot-true");
+    dt.setAttribute("cx", x); dt.setAttribute("cy", Y(v));
+    const df = document.getElementById("sim-dot-fp16");
+    df.setAttribute("cx", x); df.setAttribute("cy", Y(fp));
+    document.getElementById("sim-true").textContent = v;
+    const f = document.getElementById("sim-fp16");
+    f.textContent = fp;
+    f.style.color = v > 2048 ? "var(--bad)" : "var(--good)";
+    document.getElementById("sim-err").textContent = v > 2048 ? `${(v - fp).toLocaleString()} tokens` : "0";
+  }
+  slider.addEventListener("input", updateSim);
+  updateSim();
+
+  // Benchmarks
+  const rows = [
+    { tier: "s128",  real: "20",    load: "3.56 s", run: 9.6,   rss: "452 MB", cos: "1.000000", err: "1.72e-04" },
+    { tier: "s512",  real: "20",    load: "3.46 s", run: 15.2,  rss: "494 MB", cos: "1.000000", err: "1.75e-04" },
+    { tier: "s512 mixed", real: "380 media + text", load: "0.35 s warm", run: 11.0, rss: "495 MB", cos: "0.999984", err: "8.39e-04", mixed: true },
+    { tier: "s2048", real: "1,774", load: "3.51 s", run: 57.3,  rss: "934 MB", cos: "1.000000", err: "2.03e-04" },
+    { tier: "s4096", real: "3,641", load: "3.87 s", run: 158.0, rss: "1.9 GB", cos: "1.000000", err: "9.76e-05" },
+    { tier: "s8192", real: "7,413", load: "3.69 s", run: 512.4, rss: "5.6 GB", cos: "1.000000", err: "1.03e-04" }
+  ];
+
+  document.getElementById("bench-table").innerHTML = rows.map(r => `
+    <tr>
+      <td><strong>${r.tier}</strong></td><td>${r.real}</td><td>${r.load}</td>
+      <td>${r.run.toFixed(1)} ms</td><td>${r.rss}</td>
+      <td style="color:var(--good)">${r.cos}</td><td>${r.err}</td>
+    </tr>`).join("");
+
+  // Latency bars, linear scale 0..600 ms
+  const chart = document.getElementById("lat-chart");
+  const text = rows.filter(r => !r.mixed);
+  const L = 70, R = 580, T0 = 8, rowH = 38, max = 600;
+  const sx = v => L + (v / max) * (R - L);
+  let svg = "";
+  for (let t = 0; t <= max; t += 100) {
+    const x = sx(t);
+    svg += `<line x1="${x}" y1="${T0}" x2="${x}" y2="${T0 + rowH * text.length}" stroke="var(--line)"/>`;
+    svg += `<text x="${x}" y="${T0 + rowH * text.length + 16}" class="mono" text-anchor="middle">${t}</text>`;
+  }
+  svg += `<text x="${R}" y="${T0 + rowH * text.length + 34}" class="mono" text-anchor="end">ms</text>`;
+  text.forEach((r, i) => {
+    const y = T0 + i * rowH + 9;
+    const w = Math.max(2, sx(r.run) - L);
+    svg += `<text x="${L - 10}" y="${y + 15}" class="mono" text-anchor="end" style="fill:var(--ink)">${r.tier}</text>`;
+    svg += `<rect x="${L}" y="${y}" width="${w}" height="20" rx="3" fill="var(--accent)"/>`;
+    svg += `<text x="${L + w + 8}" y="${y + 15}" font-size="12.5" font-weight="600" style="font-family:var(--mono)">${r.run.toFixed(1)} ms</text>`;
+  });
+  chart.innerHTML = svg;
+</script>
+</body>
+</html>

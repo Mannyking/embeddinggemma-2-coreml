@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmbeddingGemma 2 on Core ML</title>
+<link rel="stylesheet" href="site.css">
+<script src="walkthrough.js" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <a class="wordmark" href="#overview">EmbeddingGemma 2 <span>/ Core ML</span></a>
+  <nav aria-label="Chapters">
+    <a href="backbone.html">Backbone</a><a href="vision.html">Vision</a><a href="audio.html">Audio</a><a href="pipeline.html">Pipeline</a>
+  </nav>
+</header>
+<main>
+  <section class="intro" id="overview">
+    <p class="eyebrow">An architecture walkthrough</p>
+    <h1>From input<br>to embedding.</h1>
+    <p class="lede">We went through the backbone, vision encoder, and audio encoder one package at a time to understand their layers and check that the Core ML exports matched PyTorch.</p>
+    <div class="route-explorer">
+      <div class="route-picker" role="group" aria-label="Choose an input">
+        <button type="button" data-input="text" aria-pressed="false">Text</button>
+        <button type="button" data-input="image" aria-pressed="true">Image</button>
+        <button type="button" data-input="video" aria-pressed="false">Video</button>
+        <button type="button" data-input="audio" aria-pressed="false">Audio</button>
+      </div>
+      <div class="route-stage">
+        <ol class="route" id="route" aria-label="Image route">
+          <li><span>Image</span></li><li><a href="pipeline.html#prepare">Make patches</a></li><li><a href="#vision">Vision encoder</a></li><li><a href="#backbone">Shared backbone</a></li><li><span>768-value embedding</span></li>
+        </ol>
+      </div>
+    </div>
+
+  </section>
+
+  <section class="chapter" id="backbone">
+    <div class="chapter-heading">
+      <h2>Shared backbone</h2>
+      <p>Text tokens and media vectors enter one sequence. The backbone encodes it, averages the real tokens, and projects and normalizes the result.</p>
+    </div>
+    <a class="chapter-link" href="backbone.html">Explore the shared backbone →</a>
+  </section>
+
+  <section class="chapter" id="vision">
+    <div class="chapter-heading">
+      <h2>Vision encoder</h2>
+      <p>The vision encoder turns an image or video frame into tokens for the shared backbone.</p>
+    </div>
+    <a class="chapter-link" href="vision.html">Explore the vision encoder →</a>
+  </section>
+
+  <section class="chapter" id="audio">
+    <div class="chapter-heading">
+      <h2>Audio encoder</h2>
+      <p>The pipeline turns a waveform into log-mel features. The encoder reduces the time axis before using local attention and projecting to 512 values per token.</p>
+    </div>
+    <a class="chapter-link" href="audio.html">Explore the audio encoder →</a>
+  </section>
+
+  <section class="chapter" id="pipeline">
+    <div class="chapter-heading">
+      <h2>Pipeline</h2>
+      <p>The Python pipeline prepares the request, calls the encoders it needs, and sends one ordered sequence to the backbone.</p>
+    </div>
+    <a class="chapter-link" href="pipeline.html">Explore the pipeline →</a>
+  </section>
+</main>
+<footer class="site-footer">
+  <p>EmbeddingGemma 2 / Core ML</p>
+  <nav aria-label="Footer">
+    <a href="https://github.com/Mannyking/embeddinggemma-2-coreml" target="_blank" rel="noopener">GitHub</a>
+    <a href="https://huggingface.co/google/embeddinggemma-2" target="_blank" rel="noopener">google/embeddinggemma-2</a>
+  </nav>
+</footer>
+</body>
+</html>

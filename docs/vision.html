@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Vision Encoder · EmbeddingGemma 2 on Core ML</title>
+<style>
+  :root {
+    --bg: #0b0e13;
+    --bg-glow: radial-gradient(900px 420px at 18% -6%, rgba(82, 180, 187, 0.14), transparent 65%),
+               radial-gradient(700px 360px at 88% 4%, rgba(224, 154, 82, 0.10), transparent 60%);
+    --surface: #131820;
+    --surface-2: #19202b;
+    --ink: #ecf0f5;
+    --muted: #94a0b2;
+    --line: #252e3a;
+    --line-strong: #344152;
+    --accent: #52b4bb;
+    --accent-wash: rgba(82, 180, 187, 0.13);
+    --second: #e09a52;
+    --second-wash: rgba(224, 154, 82, 0.14);
+    --bad: #f07167;
+    --bad-wash: rgba(240, 113, 103, 0.13);
+    --good: #4cc38a;
+    --good-wash: rgba(76, 195, 138, 0.13);
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f8fa;
+    --bg-glow: radial-gradient(900px 420px at 18% -6%, rgba(11, 107, 114, 0.08), transparent 65%),
+               radial-gradient(700px 360px at 88% 4%, rgba(168, 90, 18, 0.06), transparent 60%);
+    --surface: #ffffff;
+    --surface-2: #f1f4f8;
+    --ink: #12171f;
+    --muted: #586475;
+    --line: #dfe4ec;
+    --line-strong: #c5cedb;
+    --accent: #0b6b72;
+    --accent-wash: rgba(11, 107, 114, 0.10);
+    --second: #a85a12;
+    --second-wash: rgba(168, 90, 18, 0.10);
+    --bad: #b42318;
+    --bad-wash: rgba(180, 35, 24, 0.09);
+    --good: #18794e;
+    --good-wash: rgba(24, 121, 78, 0.10);
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    background-image: var(--bg-glow);
+    background-repeat: no-repeat;
+    color: var(--ink);
+    font: 15px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Sticky top bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 10px max(16px, env(safe-area-inset-left, 0px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    font: 650 12.5px/1 var(--mono);
+    letter-spacing: 0.04em;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .brand i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--good);
+    box-shadow: 0 0 10px var(--good);
+  }
+  .nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .nav a, .theme-btn {
+    font: 500 12.5px/1 var(--sans);
+    color: var(--muted);
+    text-decoration: none;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    transition: color 0.15s, background 0.15s, border-color 0.15s;
+  }
+  .nav a:hover, .theme-btn:hover {
+    color: var(--ink);
+    background: var(--surface);
+    border-color: var(--line);
+  }
+  .theme-btn { font-family: var(--mono); font-size: 11.5px; }
+
+  .wrap {
+    max-width: 920px;
+    margin: 0 auto;
+    padding-block: 44px 80px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: grid;
+    gap: 64px;
+  }
+  h1, h2, h3 { margin: 0; text-wrap: balance; letter-spacing: -0.02em; }
+  h1 { font-size: clamp(28px, 4.5vw, 38px); line-height: 1.12; font-weight: 750; }
+  h2 { font-size: 22px; font-weight: 680; }
+  h3 { font-size: 16px; font-weight: 650; }
+  p { margin: 0; max-width: 66ch; }
+  code, .mono { font-family: var(--mono); font-size: 0.89em; }
+  .muted { color: var(--muted); }
+  .eyebrow {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  section { display: grid; gap: 20px; min-width: 0; scroll-margin-top: 64px; }
+  .sec-head { display: grid; gap: 6px; }
+  .scroll { overflow-x: auto; min-width: 0; }
+
+  /* Hero */
+  header { display: grid; gap: 16px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    font: 600 11px/1 var(--mono);
+    letter-spacing: 0.04em;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .pill.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); background: var(--good-wash); }
+  .pill.acc { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-wash); }
+  .lede { font-size: 17px; color: var(--muted); line-height: 1.55; }
+
+  .specs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .spec {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 14px 12px;
+    display: grid;
+    gap: 3px;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .spec:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+  .spec b { font: 700 21px/1.15 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+  .spec.hi b { color: var(--accent); }
+  .spec.ok b { color: var(--good); }
+  .spec span { font-size: 12px; color: var(--muted); }
+  @media (max-width: 720px) { .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  /* Shared card */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 22px;
+    display: grid;
+    gap: 18px;
+  }
+
+  /* SVG */
+  svg text { font-family: var(--sans); fill: var(--ink); }
+  svg .sm { font-size: 12px; fill: var(--muted); }
+  svg .mono { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+
+  /* Interactive controls */
+  .ctrl-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .ctrl-label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-right: 4px; }
+  .seg-btn {
+    font: 600 12.5px/1 var(--mono);
+    padding: 7px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+  .seg-btn[aria-pressed="true"] {
+    background: var(--accent-wash);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .seg-btn.alt[aria-pressed="true"] {
+    background: var(--second-wash);
+    border-color: var(--second);
+    color: var(--second);
+  }
+
+  /* Interactive Grid + Shape split */
+  .explorer {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: center;
+  }
+  @media (max-width: 720px) { .explorer { grid-template-columns: minmax(0, 1fr); } }
+  .grid-stage {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+    display: grid;
+    gap: 10px;
+    place-items: center;
+  }
+  .grid-stats {
+    display: grid;
+    gap: 10px;
+  }
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    font-size: 13.5px;
+  }
+  .stat-row span { color: var(--muted); }
+  .stat-row b { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  .dissect-caption {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .dissect-caption b { display: block; color: var(--ink); font-family: var(--mono); font-size: 13px; margin-bottom: 3px; }
+  @media (max-width: 640px) { .dissect-caption { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Pipeline */
+  .flow { display: grid; gap: 0; }
+  .io {
+    font: 12.5px/1.4 var(--mono);
+    color: var(--muted);
+    padding: 7px 0 7px 21px;
+    border-left: 2px solid var(--line);
+    margin-left: 14px;
+  }
+  .io b { color: var(--ink); font-weight: 600; }
+  .io .hi { color: var(--accent); font-weight: 600; }
+  .io .hi2 { color: var(--second); font-weight: 600; }
+  .stage {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+    padding: 15px 18px 15px 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .stage .n {
+    font: 700 12px/28px var(--mono);
+    text-align: center;
+    color: var(--accent);
+    width: 28px;
+    height: 28px;
+    margin-left: 12px;
+    border-radius: 50%;
+    background: var(--accent-wash);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .stage .what { display: grid; gap: 3px; padding-left: 14px; }
+  .stage .what span { color: var(--muted); font-size: 14px; }
+  .stage .cml { font-size: 13.5px; color: var(--muted); border-left: 1px solid var(--line); padding-left: 16px; }
+  .stage .cml strong { display: block; font: 600 10.5px/1.6 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  .stage.layers { grid-template-columns: 30px minmax(0, 1fr); }
+  @media (max-width: 640px) {
+    .stage { grid-template-columns: 30px minmax(0, 1fr); }
+    .stage .cml { grid-column: 2; border-left: 0; padding-left: 14px; }
+  }
+
+  .strip { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }
+  .cell {
+    height: 30px;
+    border-radius: 4px;
+    display: grid; place-items: center;
+    font: 700 10.5px var(--mono);
+    background: var(--second);
+    color: var(--bg);
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+  /* Findings */
+  .fix {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 22px;
+    display: grid;
+    gap: 18px;
+    scroll-margin-top: 68px;
+  }
+  .fix-head { display: grid; gap: 6px; }
+  .tag { font: 600 10.5px/1.6 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+  .tag.bad { color: var(--bad); }
+  .tag.good { color: var(--good); }
+  .mf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .mf > div { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 14px; display: grid; gap: 10px; align-content: start; background: var(--bg); }
+  .mf .fns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mf .fn { font: 600 12px var(--mono); padding: 4px 9px; border-radius: 5px; background: var(--accent-wash); color: var(--accent); }
+  .mf .fn.flex { background: var(--bad-wash); color: var(--bad); }
+  .mf .wbin { font: 12px var(--mono); padding: 8px; border-radius: 6px; text-align: center; border: 1px solid var(--accent); color: var(--ink); background: var(--surface); }
+  .mf .runs { font-size: 13px; color: var(--muted); }
+  .mf .runs b { font-family: var(--mono); }
+  .mf .runs b.bad { color: var(--bad); }
+  .mf .runs b.good { color: var(--good); }
+  @media (max-width: 580px) { .mf { grid-template-columns: minmax(0, 1fr); } }
+
+  .deltas { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+  .delta { border-top: 2px solid var(--line); padding-top: 10px; display: grid; gap: 3px; }
+  .delta .lbl { font-size: 12.5px; color: var(--muted); }
+  .delta .vals { font: 650 15px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+  .delta .from { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 1.5px; font-weight: 500; }
+  .delta .to { color: var(--good); }
+  .delta .arr { color: var(--muted); margin: 0 6px; font-weight: 400; }
+
+  /* Hardware placement bars */
+  .hw-bars { display: grid; gap: 12px; }
+  .hw-row { display: grid; gap: 6px; }
+  .hw-head { display: flex; justify-content: space-between; font-size: 13px; }
+  .hw-head b { font-family: var(--mono); }
+  .hw-track {
+    height: 26px;
+    border-radius: 6px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    overflow: hidden;
+    display: flex;
+  }
+  .hw-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--good));
+    color: var(--bg);
+    font: 700 11.5px/26px var(--mono);
+    padding-inline: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .ops { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  .ops > div { display: grid; gap: 8px; align-content: start; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font: 600 12px var(--mono); padding: 4px 8px; border-radius: 5px; }
+  .chip.f32 { background: var(--second-wash); color: var(--second); }
+  .chip.f16 { background: var(--accent-wash); color: var(--accent); }
+  .ops small { font-size: 13px; color: var(--muted); line-height: 1.5; }
+  @media (max-width: 600px) { .ops { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Memory visual */
+  .mem-vis { display: grid; gap: 12px; }
+  .mem-bar {
+    height: 36px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    display: flex;
+    overflow: hidden;
+    font: 600 12px/36px var(--mono);
+  }
+  .mem-seg {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    overflow: hidden;
+    padding-inline: 8px;
+    transition: width 0.25s ease;
+  }
+  .mem-seg.vis { background: var(--accent-wash); color: var(--accent); border-right: 1px solid var(--accent); }
+  .mem-seg.bb { background: var(--second-wash); color: var(--second); }
+  .mem-seg.free { color: var(--muted); font-weight: 500; }
+
+  pre {
+    margin: 0;
+    font: 12.5px/1.6 var(--mono);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 13px 15px;
+    overflow-x: auto;
+  }
+  pre .c { color: var(--muted); }
+
+  /* Tables */
+  .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .notes div { font-size: 13.5px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .notes b { display: block; color: var(--ink); font: 650 15px/1.4 var(--mono); margin-bottom: 2px; }
+  @media (max-width: 600px) { .notes { grid-template-columns: minmax(0, 1fr); } }
+
+  table { border-collapse: collapse; width: 100%; min-width: 580px; font-size: 13px; }
+  th, td { text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  th { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  td { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+
+  /* Glossary */
+  dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  dl > div {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: grid;
+    gap: 4px;
+    align-content: start;
+  }
+  dt { font-weight: 650; font-size: 14.5px; }
+  dd { margin: 0; font-size: 13.5px; color: var(--muted); }
+  dd code { color: var(--ink); }
+  @media (max-width: 600px) { dl { grid-template-columns: minmax(0, 1fr); } }
+
+  /* Next */
+  .next { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .next > div { background: var(--surface); border: 1px dashed var(--line-strong); border-radius: 10px; padding: 18px; display: grid; gap: 6px; align-content: start; }
+  .next p { font-size: 14px; color: var(--muted); }
+  @media (max-width: 600px) { .next { grid-template-columns: minmax(0, 1fr); } }
+
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+<link rel="stylesheet" href="chapter.css">
+<link rel="stylesheet" href="vision.css">
+<script src="vision.js" defer></script>
+</head>
+<body>
+
+<header class="site-header">
+  <a class="wordmark" href="index.html">EmbeddingGemma 2 <span>/ Core ML</span></a>
+  <nav aria-label="Chapters"><a href="backbone.html">Backbone</a><a href="vision.html" aria-current="page">Vision</a><a href="audio.html">Audio</a><a href="pipeline.html">Pipeline</a></nav>
+</header>
+<main class="wrap">
+
+
+  <!-- Header -->
+  <header>
+
+    <h1>From image to vision tokens</h1>
+    <p class="lede">Follow an image from pixels to visual tokens. The same process works for a single video frame.</p>
+
+  </header>
+
+  <section class="vision-walkthrough" aria-label="Image to vision tokens">
+    <div class="vision-route" role="group" aria-label="Inspect a vision stage">
+      <button type="button" aria-pressed="true" aria-controls="patch-preview"><strong>Patch the image</strong><span>16 × 16 pixels</span></button>
+      <button type="button" aria-pressed="false" aria-controls="encode-preview"><strong>Encode patches</strong><span>16 layers</span></button>
+      <button type="button" aria-pressed="false" aria-controls="pooling"><strong>Pool patches</strong><span>9 positions → 1</span></button>
+      <button type="button" aria-pressed="false" aria-controls="projection-preview"><strong>Project tokens</strong><span>512 values</span></button>
+    </div>
+    <div class="vision-preview" id="patch-preview">
+      <div class="sample patch-preview-image" role="img" aria-label="An illustrated crop overlaid with a patch grid">
+        <div class="sun"></div><div class="ridge ridge-back"></div><div class="ridge ridge-front"></div>
+      </div>
+      <div><h2>Start with the image</h2><p>The pipeline first resizes the image to fit the chosen token budget, then cuts it into 16 × 16 pixel patches. For a 512 × 512 image at v280, the resized image is 768 × 768 pixels, making a grid of 48 patches across and 48 down.</p></div>
+    </div>
+    <div class="vision-preview" id="encode-preview" hidden>
+      <div class="encoder-diagram" aria-label="Patch vectors pass through sixteen vision layers">
+        <div class="encoder-input"><span>patch</span><span>patch</span><span>patch</span><span>patch</span></div>
+        <div class="encoder-lines" aria-hidden="true">╲ &nbsp;╳ &nbsp;╱</div>
+        <div class="encoder-layers" aria-label="Sixteen attention layers"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span><span>16</span></div>
+        <small>16 bidirectional layers</small>
+      </div>
+      <div><h2>Give each patch context</h2><p>Each 16 × 16 RGB patch starts with 768 color values. A learned projection turns those into a 768-value vector and adds position information. Over 16 layers, patches attend to one another. The values change, but the grid keeps the same number of positions.</p></div>
+    </div>
+    <div class="vision-preview pooling-preview" id="pooling" hidden>
+      <div class="sec-head">
+        <h2>Nine patches become one token</h2>
+        <p class="muted">For a 512 × 512 image at v70, select a group of nine encoded patches to see its pooled token.</p>
+      </div>
+    <div class="pool-demo">
+      <div class="pool-comparison">
+        <figure>
+          <div class="patch-ruler-frame">
+            <div class="patch-ruler patch-ruler-top" aria-hidden="true"></div>
+            <div class="patch-ruler patch-ruler-side" aria-hidden="true"></div>
+            <div class="sample" aria-label="Illustrated sample image with 24 patches across and 24 down">
+              <div class="sun"></div><div class="ridge ridge-back"></div><div class="ridge ridge-front"></div>
+              <div class="regions" id="regions" role="group" aria-label="Choose a 3 by 3 patch region"></div>
+            </div>
+          </div>
+          <figcaption>24 × 24 encoded patches</figcaption>
+        </figure>
+        <div class="pool-arrow" aria-hidden="true">→</div>
+        <figure>
+          <div class="token-grid" id="tokens" aria-hidden="true"></div>
+          <figcaption>8 × 8 pooled tokens</figcaption>
+        </figure>
+      </div>
+      <p id="pool-result" aria-live="polite">Region 28 → token 28</p>
+      <p>At v70, a 512 × 512 image is resized to 384 × 384 pixels. Each group of nine encoded patches becomes one token. The token keeps 768 values until projection.</p>
+    </div>
+    <details>
+      <summary>How the Core ML export handles padding</summary>
+      <p>The pooler groups patches by their coordinates and averages real patches in FP32 before scaling by <code>√768</code>. The export fixes the number of output slots per tier so <code>F.one_hot</code> can be traced. The projection zeroes unused rows, and the pipeline takes only the valid tokens.</p>
+    </details>
+    </div>
+    <div class="vision-preview" id="projection-preview" hidden>
+      <div class="flow-art" aria-hidden="true"><span>vision tokens</span><span>→</span><span class="full">512</span></div>
+      <div><h2>Match the backbone’s width</h2><p>Each vision token is projected to 512 values for the shared backbone.</p></div>
+    </div>
+  </section>
+
+  <section class="vision-reference-list" aria-labelledby="vision-reference-heading">
+    <h2 id="vision-reference-heading">Look closer</h2>
+    <details class="vision-reference" id="dissection">
+      <summary>How image size affects token count</summary>
+      <p>The token budget sets the maximum number of output tokens. The image processor keeps the image’s proportions while resizing it to fit that budget. Each side is a multiple of 48 pixels, so 16 × 16 patches fit into 3 × 3 pooling groups.</p>
+      <div class="budget-explorer">
+        <div class="budget-controls" role="group" aria-label="Vision token budget">
+          <button type="button" data-budget="70">v70</button><button type="button" data-budget="140">v140</button><button type="button" data-budget="280" aria-pressed="true">v280</button>
+        </div>
+        <div class="budget-controls" role="group" aria-label="Image shape">
+          <button type="button" data-aspect="square" aria-pressed="true">512 × 512</button><button type="button" data-aspect="wide" aria-pressed="false">800 × 300</button><button type="button" data-aspect="tall" aria-pressed="false">200 × 600</button>
+        </div>
+        <div class="budget-visual" id="budget-grid" aria-hidden="true"></div>
+        <p>Each square represents one pooled token. Try a tier or image shape to see how the grid changes.</p>
+        <p id="budget-result" aria-live="polite"></p>
+      </div>
+      <p>The encoder accepts one image or video frame per call. The pipeline collects valid tokens before calling the backbone.</p>
+    </details>
+    <details class="vision-reference" id="pipeline">
+      <summary>Inside the encoder</summary>
+      <p id="patches">Each 16 × 16 RGB patch contains 768 color values. A learned projection produces a 768-value vector, and the encoder adds its row and column position. A mask keeps padding out of attention.</p>
+      <p id="vision-layers">Sixteen layers let each valid patch attend to the others. The pooler then groups neighboring patches in non-overlapping 3 × 3 squares, averages their vectors in FP32, and scales the result by √768.</p>
+      <p id="projection">RMS normalization and a linear projection change each pooled token from 768 to 512 values for the backbone.</p>
+    </details>
+    <details class="vision-reference" id="findings">
+      <summary>What the Core ML export revealed</summary>
+      <p>The earlier export with an internal image loop measured about 550 ms per image and peaked above 13 GiB RSS. The standalone v280 function measured 53.5 ms per image.</p>
+      <p>MLComputePlan placed all 1,877 inspected v280 operations on the GPU. Keeping Vision (v280) and Backbone (s512) resident together stayed at a 647 MB physical footprint in the single-image end-to-end worker.</p>
+    </details>
+    <details class="vision-reference" id="evidence">
+      <summary>Benchmarks per tier</summary>
+      <div class="scroll"><table><thead><tr><th>Tier</th><th>Input</th><th>Latency</th><th>Physical footprint</th><th>Cosine similarity</th></tr></thead><tbody>
+      <tr><td>v70</td><td>512 × 512</td><td>12.0 ms</td><td>404 MB</td><td>0.999987</td></tr>
+      <tr><td>v140</td><td>512 × 512</td><td>24.4 ms</td><td>448 MB</td><td>0.999989</td></tr>
+      <tr><td>v140</td><td>200 × 600</td><td>23.9 ms</td><td>448 MB</td><td>0.999993</td></tr>
+      <tr><td>v280</td><td>512 × 512</td><td>53.5 ms</td><td>536 MB</td><td>0.999991</td></tr>
+      <tr><td>v280</td><td>800 × 300</td><td>53.5 ms</td><td>536 MB</td><td>0.999993</td></tr>
+      </tbody></table></div>
+      <p>Compiled Core ML, warm measurements, all compute units. Physical footprint is the isolated worker’s peak dirty and compressed memory (excluding clean mapped weight files; includes ~290 MB of Python runtime). Cosine similarity compares Core ML and PyTorch outputs for the same input; closer to 1 means their directions match more closely. The Vision → Backbone comparisons reached 0.999984 cosine for one image and 0.999999 for both multiple images and four video frames.</p>
+    </details>
+    <details class="vision-reference">
+      <summary>Terms used above</summary>
+      <dl>
+        <div><dt>Token budget</dt><dd>The maximum number of visual tokens the selected tier can return for one image.</dd></div>
+        <div><dt>Patch</dt><dd>A 16 × 16-pixel square cut from the resized image.</dd></div>
+        <div><dt>Vector and dimension</dt><dd>A vector is a list of numbers. Its dimension is how many values it contains.</dd></div>
+        <div><dt>Attention</dt><dd>A way for a patch to use information from other patches as it passes through the encoder.</dd></div>
+        <div><dt>Pooling</dt><dd>Combining each 3 × 3 group of encoded patches into one visual token.</dd></div>
+        <div><dt>Visual token</dt><dd>A vector representing part of the image in the sequence sent to the backbone.</dd></div>
+        <div><dt>Projection</dt><dd>A learned operation that changes a vector into another representation, such as from 768 values to 512.</dd></div>
+        <div><dt>Padding</dt><dd>Unused slots added to fill a fixed-size tier. The pipeline passes only valid tokens to the backbone.</dd></div>
+      </dl>
+    </details>
+    <details class="vision-reference" id="reproduce">
+      <summary>Build and verify</summary>
+      <pre><code><span class="c"># 1. Verify PyTorch wrapper parity</span>
+uv run python -m vision.verify_pytorch
+
+<span class="c"># 2. Export multifunction FP16 Core ML package (329 MB)</span>
+uv run python -m vision.export
+
+<span class="c"># 3. Compile to .mlmodelc</span>
+xcrun coremlcompiler compile models/vision_fp16.mlpackage models/
+
+<span class="c"># 4. Verify Core ML parity, latency, peak memory, and Vision → Backbone handoff</span>
+uv run python -m vision.verify_coreml --model models/vision_fp16.mlmodelc --backbone models/backbone_fp16.mlmodelc --compare-cu</code></pre>
+    </details>
+  </section>
+
+
+  <nav class="keep-exploring" aria-label="Explore other chapters">
+    <h2>Keep exploring</h2>
+    <div class="explore-links">
+      <a href="backbone.html"><strong>Shared backbone</strong><span>How tokens become an embedding.</span></a>
+      <a href="audio.html"><strong>Audio encoder</strong><span>How sound becomes audio tokens.</span></a>
+      <a href="pipeline.html"><strong>Pipeline</strong><span>How inputs travel through the models.</span></a>
+    </div>
+  </nav>
+</main>
+<footer class="site-footer">
+  <p>EmbeddingGemma 2 / Core ML</p>
+  <nav aria-label="Footer">
+    <a href="index.html">Overview</a>
+    <a href="https://github.com/Mannyking/embeddinggemma-2-coreml" target="_blank" rel="noopener">GitHub</a>
+    <a href="https://huggingface.co/google/embeddinggemma-2" target="_blank" rel="noopener">google/embeddinggemma-2</a>
+  </nav>
+</footer>
+
+</body>
+</html>
