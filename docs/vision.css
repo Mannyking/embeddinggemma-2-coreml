@@ -130,13 +130,3 @@
 }
 .vision-route { gap: 1px; background: var(--line); }
 .vision-preview { margin: 0; border: 0; border-radius: 0; }
-.vision-reference dl { gap: 18px 28px; }
-.vision-reference dl > div {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  gap: 4px;
-}
-.vision-reference dt { font-size: inherit; }
-.vision-reference dd { font-size: 14px; }
